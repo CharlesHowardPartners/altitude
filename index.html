@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en-US">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -25,15 +25,15 @@
 <main id="cockpit">
   <header>
     <button id="b-dossier" class="dossier" aria-haspopup="dialog"><span id="nom-dossier"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
-    <button id="b-prep" class="etat" aria-haspopup="dialog"><i></i><span id="etat-txt">Préparation</span></button>
+    <button id="b-prep" class="etat" aria-haspopup="dialog"><i></i><span id="etat-txt">Setup</span></button>
   </header>
 
-  <section id="zone-page" aria-label="Page commentée">
-    <p class="mot" id="mot-page">Page</p>
+  <section id="zone-page" aria-label="Current chapter">
+    <p class="mot" id="mot-page">Chapter</p>
     <div class="ligne-page">
-      <button id="b-moins" class="fleche" aria-label="Page précédente"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
-      <button id="numero" aria-label="Choisir la page"><span id="num">1</span></button>
-      <button id="b-plus" class="fleche" aria-label="Page suivante"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
+      <button id="b-moins" class="fleche" aria-label="Previous chapter"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
+      <button id="numero" aria-label="Choose the chapter"><span id="num"></span></button>
+      <button id="b-plus" class="fleche" aria-label="Next chapter"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
     </div>
     <p id="sous-page"></p>
   </section>
@@ -41,49 +41,68 @@
   <p id="alerte" role="alert" hidden></p>
 
   <section id="commandes">
-    <p id="chrono" aria-live="off">Appuie et parle</p>
+    <p id="chrono" aria-live="off">Press and speak</p>
     <div class="rangee">
-      <button id="b-liste" class="rond"><b id="compte">0</b><span>Relire</span></button>
-      <button id="b-rec" aria-label="Enregistrer un commentaire" aria-pressed="false">
+      <button id="b-liste" class="rond"><b id="compte">0</b><span>Review</span></button>
+      <button id="b-pause" class="rond"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><span>Pause</span></button>
+      <button id="b-rec" aria-label="Record a comment" aria-pressed="false">
         <svg id="ticks" viewBox="0 0 160 160" aria-hidden="true"></svg><i class="coeur"></i>
       </button>
-      <button id="b-envoi" class="rond" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg><span>Envoyer</span></button>
+      <button id="b-envoi" class="rond" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg><span>Send</span></button>
+      <button id="b-fin" class="rond"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg><span>Finish</span></button>
     </div>
     <p id="micro-nom"></p>
   </section>
 </main>
 
-<section id="liste" aria-label="Commentaires enregistrés">
-  <div class="tete"><div class="poignee"></div><h2>Commentaires</h2><button id="b-haut" aria-label="Revenir à l'enregistrement"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></div>
+<section id="liste" aria-label="Recorded comments">
+  <div class="tete"><div class="poignee"></div><h2>Comments</h2><button id="b-haut" aria-label="Back to recording"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></div>
   <div id="file" class="file" hidden></div><div id="notes"></div>
 </section>
 </div>
-<div id="ici" hidden><p id="t-ici"></p><button id="b-ici" class="plein" disabled>Dicter ici</button></div>
+<input id="ecoute" type="text" inputmode="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" tabindex="-1" aria-label="Vibe Key commands">
 
-<dialog id="d-dossiers"><div class="poignee"></div><div class="tete"><h2>Propositions</h2><button class="fermer" aria-label="Fermer"></button></div>
+<dialog id="d-lire"><div class="tete"><div><h2 id="lire-titre"></h2><p id="lire-info"></p></div><button class="fermer" aria-label="Close"></button></div>
+  <div id="lire-son"><button id="lire-ecoute" class="mini vif">Listen</button></div>
+  <textarea id="lire-texte" lang="fr" aria-label="Comment text" placeholder="No speech recognized. Listen to the audio."></textarea>
+  <div id="ici"><p id="t-ici"></p><button id="b-ici" class="plein">Dictate here</button></div>
+</dialog>
+
+<dialog id="d-supprimer"><div class="poignee"></div><div class="tete"><h2>Delete this comment?</h2><button class="fermer" aria-label="Close"></button></div>
+  <p id="supprimer-quoi"></p>
+  <button id="b-garder" class="plein grand">Keep</button>
+  <button id="b-supprimer" class="creux danger">Delete</button>
+</dialog>
+
+<dialog id="d-dossiers"><div class="poignee"></div><div class="tete"><h2>Proposals</h2><button class="fermer" aria-label="Close"></button></div>
   <div id="liste-dossiers"></div>
-  <form id="f-dossier"><input id="i-dossier" placeholder="Nom de la proposition" aria-label="Nom de la nouvelle proposition" autocomplete="off" enterkeyhint="done"><button class="plein">Ajouter</button></form>
+  <form id="f-dossier"><input id="i-dossier" placeholder="Proposal name" aria-label="Name of the new proposal" autocomplete="off" enterkeyhint="done"><button class="plein">Add</button></form>
 </dialog>
 
-<dialog id="d-page"><div class="poignee"></div><div class="tete"><h2>Quelle page ?</h2><button class="fermer" aria-label="Fermer"></button></div>
-  <form id="f-page"><input id="i-page" inputmode="numeric" pattern="[0-9]*" maxlength="3" aria-label="Numéro de page" autocomplete="off" enterkeyhint="go"><button class="plein">Aller à cette page</button></form>
-  <button id="b-general" class="creux">Commentaire général, sans page</button>
+<dialog id="d-page"><div class="poignee"></div><div class="tete"><h2>Which chapter?</h2><button class="fermer" aria-label="Close"></button></div>
+  <form id="f-page"><input id="i-page" inputmode="numeric" pattern="[0-9]*" maxlength="3" aria-label="Chapter number" autocomplete="off" enterkeyhint="go"><button class="plein">Go to this chapter</button></form>
+  <button id="b-general" class="creux">General</button>
 </dialog>
 
-<dialog id="d-envoi"><div class="poignee"></div><div class="tete"><h2>Envoyer</h2><button class="fermer" aria-label="Fermer"></button></div>
-  <fieldset id="choix-quoi"><legend>Contenu</legend>
-    <label><input type="radio" name="quoi" value="tout" checked><span>Texte et audio</span></label>
-    <label><input type="radio" name="quoi" value="texte"><span>Texte</span></label>
+<dialog id="d-envoi"><div class="poignee"></div><div class="tete"><h2>Send</h2><button class="fermer" aria-label="Close"></button></div>
+  <fieldset id="choix-quoi"><legend>Content</legend>
+    <label><input type="radio" name="quoi" value="tout" checked><span>Text and audio</span></label>
+    <label><input type="radio" name="quoi" value="texte"><span>Text</span></label>
     <label><input type="radio" name="quoi" value="audio"><span>Audio</span></label>
   </fieldset>
   <div id="bilan"></div>
-  <button id="b-tout" class="plein grand" disabled>Préparation…</button>
-  <p class="suite">Tu choisis ensuite le contact ou l'application : Mail, WhatsApp, Teams, OneDrive, AirDrop…</p>
+  <button id="b-tout" class="plein grand" disabled>Preparing…</button>
+  <p class="suite">Next, choose the contact or app: Mail, WhatsApp, Teams, OneDrive, AirDrop…</p>
+  <button id="b-histo" class="creux">Sending history</button>
 </dialog>
 
-<dialog id="d-prep" class="haut"><div class="poignee"></div><div class="tete"><h2>Avant le décollage</h2><button class="fermer" aria-label="Fermer"></button></div>
+<dialog id="d-histo" class="haut"><div class="poignee"></div><div class="tete"><h2>Sending history</h2><button class="fermer" aria-label="Close"></button></div>
+  <div id="histo"></div>
+</dialog>
+
+<dialog id="d-prep" class="haut"><div class="poignee"></div><div class="tete"><h2>Before takeoff</h2><button class="fermer" aria-label="Close"></button></div>
   <ol id="checks"></ol>
-  <p class="pied"><img src="picto.svg" alt="Howard Partners" width="34" height="34"><span>Tes enregistrements restent sur ce téléphone jusqu'à ce que tu les envoies.</span></p>
+  <p class="pied"><img src="picto.svg" alt="Howard Partners" width="34" height="34"><span>Your recordings stay on this phone until you send them. Version 2.</span></p>
 </dialog>
 
 <div id="toast" popover="manual" role="status"></div>

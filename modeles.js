@@ -2,9 +2,9 @@ export const CACHE_MODELE='altitude-modele-1';
 export const cle=(id,f)=>`https://modele.invalid/${id}/${f}`;
 const json=t=>({'config.json':t[0],'generation_config.json':t[1],'preprocessor_config.json':339,'tokenizer.json':2480466,'tokenizer_config.json':t[2]});
 export const MODELES={
-  rapide:{nom:'Légère',id:'onnx-community/whisper-base',rev:'27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c',
+  rapide:{nom:'Light',id:'onnx-community/whisper-base',rev:'27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c',
     fichiers:{...json([2243,3832,282682]),'onnx/encoder_model_quantized.onnx':23201314,'onnx/decoder_model_merged_quantized.onnx':53693315}},
-  precis:{nom:'Précise',id:'onnx-community/whisper-small',rev:'36050c46d777d46dc4b5f43f6d90574fc38f8732',
+  precis:{nom:'Precise',id:'onnx-community/whisper-small',rev:'36050c46d777d46dc4b5f43f6d90574fc38f8732',
     fichiers:{...json([2227,3893,282683]),'onnx/encoder_model_quantized.onnx':92326160,'onnx/decoder_model_merged_quantized.onnx':156750845}}
 };
 export const MOTEUR={'vendor/transformers.min.js':587917,'vendor/ort-wasm-simd-threaded.asyncify.mjs':53057,'vendor/ort-wasm-simd-threaded.asyncify.wasm':26861777};

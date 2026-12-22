@@ -1,12 +1,13 @@
 import {relief} from './relief.js';
 import {MODELES,present,charger,poids} from './modeles.js';
 import {zip,word,wav} from './exporter.js';
-import {inserer,suivre,extrait} from './texte.js';
+import {inserer,suivre,extrait,essentiel} from './texte.js';
 const $=i=>document.getElementById(i),ls=localStorage;
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+const heure=d=>d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
 const p2=n=>String(n).padStart(2,'0');
-const nomPage=p=>p?`Page ${p}`:'Général';
+const nomPage=p=>p?`Chapter ${p}`:'General';
 const pluriel=(n,m)=>`${n} ${m}${n>1?'s':''}`;
 const autonome=()=>matchMedia('(display-mode:standalone)').matches||navigator.standalone===true;
 const iPhone=/iPhone|iPad/.test(navigator.userAgent);
@@ -14,8 +15,8 @@ const r=relief($('relief'));if(location.hostname==='localhost')window.bandes=r.b
 
 /* ---------- Mémoire du téléphone ---------- */
 const base=await new Promise((ok,ko)=>{
-  const q=indexedDB.open('altitude',1);
-  q.onupgradeneeded=()=>{const b=q.result;b.createObjectStore('dossiers',{keyPath:'id'});b.createObjectStore('notes',{keyPath:'id'});b.createObjectStore('son',{keyPath:['id','n']});b.createObjectStore('pcm',{keyPath:['id','n']});b.createObjectStore('net',{keyPath:'id'})};
+  const q=indexedDB.open('altitude',2);
+  q.onupgradeneeded=e=>{const b=q.result;b.createObjectStore('envois',{keyPath:'id'});if(e.oldVersion)return;b.createObjectStore('dossiers',{keyPath:'id'});b.createObjectStore('notes',{keyPath:'id'});b.createObjectStore('son',{keyPath:['id','n']});b.createObjectStore('pcm',{keyPath:['id','n']});b.createObjectStore('net',{keyPath:'id'})};
   q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error)});
 const fin=t=>new Promise((ok,ko)=>{t.oncomplete=()=>ok();t.onerror=t.onabort=()=>ko(t.error)});
 const poser=(s,v)=>{const t=base.transaction(s,'readwrite');t.objectStore(s).put(v);return fin(t)};
@@ -25,7 +26,7 @@ const effacer=(s,k)=>{const t=base.transaction(s,'readwrite');t.objectStore(s).d
 const purger=async id=>{await effacer('notes',id);await effacer('son',plage(id));await effacer('pcm',plage(id));await effacer('net',id)};
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
-let dossiers=await tous('dossiers'),notes=await tous('notes');
+let dossiers=await tous('dossiers'),notes=await tous('notes'),coupee=null;
 // Une prise coupée net (batterie, fermeture) est retrouvée ici.
 for(const n of [...notes]){
   const mere=n.parent&&notes.find(m=>m.id===n.parent);
@@ -33,16 +34,18 @@ for(const n of [...notes]){
   if(n.etat==='prise'){
     const q=await tous('pcm',plage(n.id)),duree=q.reduce((a,b)=>a+b.data.byteLength,0)/32000;
     if(duree<.6){await purger(n.id);notes=notes.filter(m=>m!==n)}
-    else{n.duree=duree;n.etat='attente';await poser('notes',n);setTimeout(()=>toast(`Commentaire interrompu retrouvé : ${nomPage(n.page).toLowerCase()}`),900)}
+    else{n.duree=duree;n.etat='attente';await poser('notes',n);if(!n.parent)coupee=n;setTimeout(()=>toast(`Interrupted comment recovered: ${nomPage(n.page)}`),900)}
   }
   if(n.etat==='encours'&&n.essais>=2){ // le téléphone a fermé l'application deux fois sur ce commentaire : version plus légère
-    if((ls['altitude.modele']||'precis')==='precis'&&await present('rapide')){ls['altitude.modele']='rapide';n.essais=0;n.etat='attente';setTimeout(()=>toast('Version légère activée, le téléphone manquait de mémoire'),900)}
+    if((ls['altitude.modele']||'precis')==='precis'&&await present('rapide')){ls['altitude.modele']='rapide';n.essais=0;n.etat='attente';setTimeout(()=>toast('Switched to the light version, the phone was low on memory'),900)}
     else n.etat='erreur';
     await poser('notes',n);
   }else if(n.etat==='encours'||(n.etat==='erreur'&&!(n.essais>=2))){n.etat='attente';await poser('notes',n)}
 }
-if(!dossiers.length){const d={id:uid(),nom:'Ma proposition',cree:Date.now(),page:1};await poser('dossiers',d);dossiers=[d]}
+if(!dossiers.length){const d={id:uid(),nom:'My proposal',cree:Date.now(),page:0};await poser('dossiers',d);dossiers=[d]}
+for(const d of dossiers)if(d.nom==='Ma proposition'){d.nom='My proposal';await poser('dossiers',d)}
 let dossier=dossiers.find(d=>d.id===ls['altitude.dossier'])||dossiers[0];
+dossier.page=coupee?.dossier===dossier.id?coupee.page:0; // on arrive sur General, sauf après une coupure
 const ajouts=n=>notes.filter(m=>m.parent===n.id&&!m.supprime).sort((a,b)=>a.cree-b.cree);
 const miennes=(d=dossier)=>notes.filter(n=>n.dossier===d.id&&!n.supprime&&!n.parent).sort((a,b)=>a.page-b.page||a.cree-b.cree);
 
@@ -61,14 +64,18 @@ const alerte=t=>{if($('alerte').textContent===(t||''))return;$('alerte').hidden=
 /* ---------- Page ---------- */
 function afficher(sens){
   const p=dossier.page,ici=miennes().filter(n=>n.page===p),num=$('num');
-  num.textContent=p||'Général';num.className=p?'':'mot-long';$('mot-page').style.visibility=p?'':'hidden';
+  num.textContent=p||'General';num.className=p?'':'mot-long';$('mot-page').style.visibility=p?'':'hidden';
   if(sens){void num.offsetWidth;num.classList.add(sens>0?'av':'re')}
   $('b-moins').disabled=!p;
-  $('sous-page').textContent=ici.length?pluriel(ici.length,'commentaire'):'Aucun commentaire';
+  $('sous-page').textContent=ici.length?pluriel(ici.length,'comment'):'No comments';
   $('nom-dossier').textContent=dossier.nom;$('compte').textContent=miennes().length;
   if(!sens){rendreNotes();majFile();barre()}
 }
-function page(p){p=Math.max(0,Math.min(999,p));if(prise||p===dossier.page)return;const s=p-dossier.page;dossier.page=p;poser('dossiers',dossier);afficher(s)}
+async function page(p){
+  p=Math.max(0,Math.min(999,p));if(p===dossier.page)return;
+  if(prise){if(!prise.pause||prise.n.parent||prise.fin)return;await arreter()} // en pause, changer de chapter termine le commentaire
+  const s=p-dossier.page;dossier.page=p;poser('dossiers',dossier);afficher(s);
+}
 $('b-plus').onclick=()=>page(dossier.page+1);$('b-moins').onclick=()=>page(dossier.page-1);
 {
   let x0=null,glisse=false;const z=$('zone-page');
@@ -83,7 +90,7 @@ $('b-general').onclick=()=>{page(0);$('d-page').close()};
 let mic=null,prise=null,occupe=false,repos,verrou=null;
 const ticks=$('ticks');
 for(let i=0;i<60;i++){const l=document.createElementNS('http://www.w3.org/2000/svg','line');for(const [k,v] of Object.entries({x1:80,x2:80,y1:4,y2:i%5?11:15,transform:`rotate(${i*6} 80 80)`}))l.setAttribute(k,v);ticks.append(l)}
-const nomMicro=l=>/AU05|vibe/i.test(l)?'Vibe Key':(l||'téléphone').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i,'');
+const nomMicro=l=>/AU05|vibe/i.test(l)?'Vibe Key':(l||'phone').replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)/i,'');
 async function armer(){
   clearTimeout(repos);
   if(mic&&mic.piste.readyState==='live'&&mic.ctx.state==='running')return mic;
@@ -110,34 +117,34 @@ async function armer(){
     if(d.pcm&&prise)prise.ecrire('pcm',d.pcm);
     if(d.fin)m.vide?.();
   };
-  m.piste.onended=()=>interruption('Le micro a été débranché.');
-  m.piste.onmute=()=>setTimeout(()=>m.piste.muted&&interruption('Le micro a été coupé par le téléphone.'),1200);
-  ctx.onstatechange=()=>{if(ctx.state==='interrupted'||ctx.state==='suspended')interruption('Le téléphone a repris le micro.')};
-  r.brancher(an);$('micro-nom').textContent='Micro : '+nomMicro(m.piste.label);ls['altitude.micro.nom']=m.piste.label;
+  m.piste.onended=()=>interruption('The mic was unplugged.');
+  m.piste.onmute=()=>setTimeout(()=>m.piste.muted&&interruption('The phone muted the mic.'),1200);
+  ctx.onstatechange=()=>{if(ctx.state==='interrupted'||ctx.state==='suspended')interruption('The phone took the mic back.')};
+  r.brancher(an);$('micro-nom').textContent='Mic: '+nomMicro(m.piste.label);ls['altitude.micro.nom']=m.piste.label;
   return m;
 }
 async function desarmer(){
   clearTimeout(repos);const m=mic;mic=null;r.brancher(null);$('b-rec').style.setProperty('--v',0);if(!m)return;
   m.piste.onended=m.piste.onmute=m.ctx.onstatechange=null;m.flux.getTracks().forEach(t=>t.stop());await m.ctx.close().catch(()=>{});
 }
-async function interruption(t){if(prise){await arreter();alerte(t+' Ce que tu as dit est enregistré.');setTimeout(()=>!prise&&alerte(),7000)}await desarmer()}
+async function interruption(t){if(prise){await arreter();alerte(t+' What you said is saved.');setTimeout(()=>!prise&&alerte(),7000)}await desarmer()}
 function erreurMicro(e){
-  alerte(e.name==='NotAllowedError'?"L'accès au micro est refusé. Autorise-le dans les réglages de Safari, puis rouvre l'application.":e.name==='NotFoundError'?'Aucun micro trouvé.':'Le micro ne répond pas. Débranche-le, rebranche-le, puis réessaie.');
+  alerte(e.name==='NotAllowedError'?"Mic access is denied. Allow it in Safari settings, then reopen the app.":e.name==='NotFoundError'?'No mic found.':'The mic isn’t responding. Unplug it, plug it back in, then try again.');
   setTimeout(()=>!prise&&alerte(),8000);
 }
 
 /* ---------- Prise de parole ---------- */
 let remplace=null;
 async function demarrer(ici=null){
-  if(prise||occupe)return;occupe=true;alerte();$('lecteur').pause();lu=null;if(ici)remplace=null;
-  let m;try{m=await armer()}catch(e){occupe=false;if(ici)toast("Le micro ne répond pas ou n'est pas autorisé");return erreurMicro(e)}
+  if(prise||occupe)return;occupe=true;alerte();fermerSon();if(ici)remplace=null;
+  let m;try{m=await armer()}catch(e){occupe=false;if(ici)toast("The mic isn’t responding or isn’t allowed");return erreurMicro(e)}
   const n={id:uid(),dossier:dossier.id,page:dossier.page,cree:Date.now(),duree:0,texte:'',etat:'prise',mime:''};
   if(ici){const m=notes.find(m=>m.id===ici.id);Object.assign(n,{parent:m.id,page:m.page,dossier:m.dossier,de:ici.de,a:ici.a});document.activeElement?.blur()}
   const compte={son:0,pcm:0};let suite=poser('notes',n),panne=false;
   const ecrire=(s,data)=>{const k=compte[s]++;suite=suite.then(()=>poser(s,{id:n.id,n:k,data})).catch(()=>{panne=true})};
   let mr=null;
   try{const t=['audio/mp4','audio/webm;codecs=opus'].find(t=>window.MediaRecorder?.isTypeSupported(t));if(t){mr=new MediaRecorder(m.flux,{mimeType:t,audioBitsPerSecond:64000});n.mime=t.split(';')[0]}}catch{}
-  const p=prise={n,ecrire,debut:performance.now(),mr,reperes:ici?extrait(notes.find(m=>m.id===ici.id).texte,ici.de,ici.a):''};m.entendu=performance.now()-1500;
+  const p=prise={n,ecrire,debut:performance.now(),cumul:0,pause:false,mr,reperes:ici?extrait(notes.find(m=>m.id===ici.id).texte,ici.de,ici.a):''};m.entendu=performance.now()-1500;
   if(mr){
     let conv=Promise.resolve();
     mr.ondataavailable=e=>{if(e.data.size)conv=conv.then(()=>e.data.arrayBuffer()).then(b=>ecrire('son',b))};
@@ -145,58 +152,99 @@ async function demarrer(ici=null){
   }
   p.attendre=async()=>{let s;do{s=suite;await s}while(s!==suite)};
   m.cap.port.postMessage('rec');
-  document.body.classList.add('feu');r.feu(true);$('b-rec').setAttribute('aria-pressed','true');$('b-rec').setAttribute('aria-label',"Arrêter l'enregistrement");
+  document.body.classList.add('prise');voyant();
   $('chrono').textContent='0:00';barre();
   p.horloge=setInterval(()=>{
-    const s=(performance.now()-p.debut)/1000,k=Math.floor(s)%60+1;$('chrono').textContent=mmss(s);if(n.parent)$('b-ici').textContent=`Terminer, ${mmss(s)}`;
+    const s=temps(p),k=Math.floor(s)%60+1;$('chrono').textContent=(p.pause?'Paused, ':'')+mmss(s);if(n.parent)$('b-ici').textContent=`Finish, ${mmss(s)}`;
     [...ticks.children].forEach((l,i)=>l.classList.toggle('on',i<k));
-    const mot=panne?"Le téléphone n'arrive plus à enregistrer. Libère de la place.":performance.now()-m.entendu>4500?"Je n'entends rien. Vérifie le micro.":'';
-    alerte(mot);if(n.parent)$('t-ici').textContent=mot||p.reperes;
+    const mot=panne?"The phone can’t save anymore. Free up some space.":!p.pause&&performance.now()-m.entendu>4500?"I can’t hear anything. Check the mic.":'';
+    alerte(mot);if(n.parent)$('t-ici').textContent=mot||(p.pause?'Paused. ':'')+p.reperes;
   },200);
   navigator.wakeLock?.request('screen').then(v=>prise===p?verrou=v:v.release()).catch(()=>{});
   occupe=false;
 }
+const temps=p=>p.cumul+(p.pause?0:(performance.now()-p.debut)/1000);
+function voyant(){
+  const p=prise,feu=!!p&&!p.fin&&!p.pause,b=$('b-rec');document.body.classList.toggle('feu',feu);document.body.classList.toggle('pause',!!p?.pause);r.feu(feu);
+  b.setAttribute('aria-pressed',feu);b.setAttribute('aria-label',!p||p.fin?'Record a comment':p.pause?"Resume recording":"Finish recording");
+  $('b-pause').lastElementChild.textContent=p?.pause?'Resume':'Pause';$('b-pause').querySelector('path').setAttribute('d',p?.pause?'M8 5v14l11-7z':'M9 5v14M15 5v14');
+}
+function pauser(){const p=prise;if(!p||p.pause||p.fin)return;p.cumul=temps(p);p.pause=true;mic?.cap.port.postMessage('pause');try{p.mr?.pause()}catch{}voyant()}
+function reprendre(){const p=prise;if(!p||!p.pause||p.fin)return;p.debut=performance.now();p.pause=false;if(mic){mic.entendu=performance.now();mic.cap.port.postMessage('rec')}try{p.mr?.resume()}catch{}voyant()}
 async function arreter(){
   const p=prise,m=mic;if(!p||p.fin)return;p.fin=true;occupe=true;clearInterval(p.horloge);
-  const duree=(performance.now()-p.debut)/1000;
+  const duree=temps(p);
   const vide=new Promise(ok=>{m.vide=ok;setTimeout(ok,800)});m.cap.port.postMessage('stop');
   if(p.mr&&p.mr.state!=='inactive')p.mr.stop();
-  document.body.classList.remove('feu');r.feu(false);$('b-rec').setAttribute('aria-pressed','false');$('b-rec').setAttribute('aria-label','Enregistrer un commentaire');
-  [...ticks.children].forEach(l=>l.classList.remove('on'));$('chrono').textContent='Appuie et parle';alerte();
+  p.pause=false;voyant();document.body.classList.remove('prise');
+  [...ticks.children].forEach(l=>l.classList.remove('on'));$('chrono').textContent='Press and speak';alerte();
   await vide;if(p.finSon)await Promise.race([p.finSon,new Promise(ok=>setTimeout(ok,2500))]);await p.attendre();
   verrou?.release().catch(()=>{});verrou=null;
   const n=p.n;n.duree=duree;prise=null;occupe=false;repos=setTimeout(desarmer,90000);
-  barre();if(duree<.7){await purger(n.id);toast('Trop court, rien gardé');return}
+  barre();if(duree<.7){await purger(n.id);toast('Too short, nothing saved');return}
   n.etat='attente';await poser('notes',n);notes.push(n);
   if(remplace){const v=notes.find(m=>m.id===remplace);remplace=null;if(v){v.supprime=true;await poser('notes',v)}}
-  afficher();if(n.parent)rendreNotes();else toast(`${nomPage(n.page)}, ${mmss(duree)} enregistré`);traiter();
+  afficher();if(n.parent)rendreNotes();else toast(`${nomPage(n.page)}, ${mmss(duree)} recorded`);traiter();
 }
-$('b-rec').onclick=()=>prise?arreter():demarrer();
-document.addEventListener('visibilitychange',()=>{if(document.hidden)interruption("L'application est passée en arrière-plan.")});
+$('b-rec').onclick=()=>prise?.pause?reprendre():prise?arreter():demarrer();
+$('b-pause').onclick=()=>prise?.pause?reprendre():pauser();$('b-fin').onclick=()=>arreter();
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interruption("The app went to the background.")});
 
-/* ---------- Touches du Vibe Key ---------- */
-const touches=JSON.parse(ls['altitude.touches']||'{}');let apprend=null,appui=null;
-const code=e=>e.code&&e.code!=='Unidentified'?e.code:`${e.key}/${e.keyCode}`;
+/* ---------- Vibe Key buttons ---------- */
+// L'appareil garde ses raccourcis en mémoire : réglage livré par Ulanzi pour Claude, valable sans rien apprendre.
+const ORIGINE={rec:'Ctrl+KeyD',fin:'NumpadEnter',suivante:'Ctrl+Shift+BracketRight',precedente:'Ctrl+Shift+BracketLeft'};
+const ACTIONS={rec:'Record',fin:'Finish',suivante:'Next chapter',precedente:'Previous chapter'};
+let perso=JSON.parse(ls['altitude.commandes']||'{}'),apprend=null,appui=null,recue=null,sourd=null;
+const touche=a=>perso[a]||(Object.values(perso).includes(ORIGINE[a])?null:ORIGINE[a]),maintien=()=>ls['altitude.bouton']!=='appui';
+const MODS={Control:1,Shift:1,Alt:1,AltGraph:1,Meta:1};
+// Une combinaison entière, « Ctrl+KeyD », et non sa première touche.
+const combi=(e,seul)=>[(e.ctrlKey||seul&&e.key==='Control')&&'Ctrl',(e.shiftKey||seul&&e.key==='Shift')&&'Shift',(e.altKey||seul&&/^Alt/.test(e.key))&&'Alt',(e.metaKey||seul&&e.key==='Meta')&&'Cmd',!MODS[e.key]&&(e.code&&e.code!=='Unidentified'?e.code:`${e.key}/${e.keyCode}`)].filter(Boolean).join('+');
+const joli=k=>k.replace(/Key|Digit/g,'').replace('NumpadEnter','Keypad Enter').replace('Escape','Esc').replace('BracketLeft','[').replace('BracketRight',']').replace(/\+/g,' + ');
+function noter(k){
+  clearTimeout(sourd);recue=k;ls['altitude.vibe']=1;
+  if(apprend){for(const a in perso)if(perso[a]===k)delete perso[a];perso[apprend]=k;ls['altitude.commandes']=JSON.stringify(perso);toast(`${ACTIONS[apprend]} : ${joli(k)}`);apprend=null}
+  checks();
+}
+// Bouton micro. Maintenu : il enregistre, relâché il met en pause. Ou bien : un appui démarre, un autre termine.
+async function presser(e,k){
+  const t=performance.now();if(appui&&t-appui.vu<600){appui.vu=t;return} // répétition automatique
+  if(!maintien()){appui={k,code:e.code,vu:t,simple:true};return prise?.pause?reprendre():prise?arreter():demarrer(ouLire())}
+  if(appui&&prise&&!prise.pause){appui=null;return pauser()} // le relâchement n'est jamais arrivé
+  const a=appui={k,code:e.code,vu:t};
+  if(prise)return reprendre();
+  if(enListe&&!$('d-lire').open)monter();
+  await demarrer(ouLire());if(appui!==a)pauser();
+}
+const relacher=()=>{if(!appui)return;const s=appui.simple;appui=null;if(!s)pauser()};
+const ouLire=()=>$('d-lire').open?cible:null;
 addEventListener('keydown',e=>{
-  const k=code(e);
-  if(apprend){
-    e.preventDefault();if(k==='Escape'){apprend=null;return checks()}
-    for(const a in touches)if(touches[a]===k)delete touches[a];
-    touches[apprend]=k;ls['altitude.touches']=JSON.stringify(touches);apprend=null;toast('Touche reconnue');return checks();
-  }
-  if(e.repeat){if(k===touches.rec)e.preventDefault();return}
-  if(enListe&&k===touches.rec&&(prise||cible)){e.preventDefault();if(prise)arreter();else{appui={k,t:performance.now()};demarrer(cible)}return}
-  if(document.querySelector('dialog[open]')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
-  if(k===(touches.suivante||'ArrowRight')){e.preventDefault();return page(dossier.page+1)}
-  if(k===(touches.precedente||'ArrowLeft')){e.preventDefault();return page(dossier.page-1)}
-  const surBouton=e.target.tagName==='BUTTON'&&e.target.id!=='b-rec';
-  if(touches.rec?k===touches.rec:!surBouton&&/^(Space|Enter|NumpadEnter|MediaPlayPause|F\d+)$/.test(k)){e.preventDefault();if(prise)arreter();else{appui={k,t:performance.now()};demarrer()}}
+  const k=combi(e),seul=!!MODS[e.key],champ=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.id!=='ecoute',tiroir=document.querySelector('dialog[open]');
+  if(tiroir?.id==='d-prep'&&!champ){if(apprend||!/^(Escape|Tab|Enter|Space)$/.test(k))e.preventDefault();if(!seul&&!e.repeat)noter(k);return}
+  if(k===touche('rec')&&(!tiroir||tiroir.id==='d-lire')&&(prise||!champ||/\+|^F\d/.test(k))){e.preventDefault();if(!e.repeat)presser(e,k);else if(appui)appui.vu=performance.now();return}
+  if(prise&&(k===touche('fin')||k==='Enter'&&e.target.tagName!=='BUTTON')){e.preventDefault();if(!e.repeat)arreter();return}
+  if(tiroir||champ)return;
+  if(k===touche('suivante')||k==='ArrowRight'){e.preventDefault();return page(dossier.page+1)}
+  if(k===touche('precedente')||k==='ArrowLeft'){e.preventDefault();return page(dossier.page-1)}
+  if(k===touche('fin'))return e.preventDefault();
+  if(!perso.rec&&/^(Space|MediaPlayPause|F\d+)$/.test(k)&&!(e.target.tagName==='BUTTON'&&e.target.id!=='b-rec')){e.preventDefault();if(!e.repeat)presser(e,k);else if(appui)appui.vu=performance.now()}
 });
-// Touche maintenue pendant qu'on parle : la relâcher arrête la prise.
 addEventListener('keyup',e=>{
-  if(!appui||code(e)!==appui.k)return;e.preventDefault();const long=performance.now()-appui.t>900;appui=null;
-  if(long){const f=()=>occupe?setTimeout(f,120):prise&&arreter();f()}
+  if($('d-prep').open&&MODS[e.key]&&!appui){ // un bouton réglé sur une touche seule, comme Alt
+    if(apprend&&!recue)noter(combi(e,true));return}
+  if(appui&&(e.code===appui.code||MODS[e.key])){e.preventDefault();relacher()}
 });
+addEventListener('blur',relacher);
+// Sur iPhone, une page ne reçoit les touches que si un champ est actif : celui-ci est invisible et n'ouvre pas le clavier.
+function garder(force){
+  if(!iPhone||ls['altitude.sansEcoute']||(!force&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)))return;
+  const x=$('ecoute'),o=document.querySelector('dialog[open]');if(o&&o.id!=='d-prep')return;
+  if(x.parentNode!==(o||document.body))(o||document.body).append(x);x.focus({preventScroll:true});
+  setTimeout(()=>{if(document.activeElement===x&&window.visualViewport&&innerHeight-visualViewport.height>120){ls['altitude.sansEcoute']=1;x.blur()}},700);
+}
+$('ecoute').oninput=()=>{$('ecoute').value=''};
+document.addEventListener('click',e=>{if(!e.target.closest('input,textarea,select,label'))setTimeout(garder,60)});
+document.addEventListener('touchend',e=>{if(!e.target.closest('input,textarea,select,label,button'))garder()}); // une zone vide ne produit pas de clic sur iPhone
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)garder()});
 
 /* ---------- Transcription ---------- */
 const modele=()=>ls['altitude.modele']||'precis';
@@ -229,21 +277,21 @@ async function recu({data}){
   const n=encours;if(!n||data.id!==n.id)return;
   if(data.erreur){
     n.etat='erreur';n.erreur=data.erreur;ouvrier?.terminate();ouvrier=null;encours=null;await poser('notes',n);
-    console.error('transcription',data.erreur);rendreNotes();majFile();return;
+    console.error('transcription',data.erreur);rendreNotes();majFile();majLire();return;
   }
   progres=data.avance||progres;
   if(data.fini){
     n.texte=data.texte;n.etat='fait';n.essais=0;n.vitesse=data.secondes/n.duree;n.fils=data.fils;encours=null;await poser('notes',n);
     if(n.parent)await placer(n);
-    rendreNotes();majFile();barre();if($('d-envoi').open)preparer();return traiter();
+    rendreNotes();majFile();majLire();barre();if($('d-envoi').open)preparer();return traiter();
   }
   majFile();
 }
 function majFile(){
   const reste=miennes().flatMap(n=>[n,...ajouts(n)]).filter(n=>n.etat!=='fait').length,b=$('file'),sales=aNettoyer().length;b.hidden=!reste&&!sales;if(b.hidden)return;
-  if(!reste){b.replaceChildren(el('span','',`Débruitage ${bruit()==='pousse'?'poussé':'léger'} en cours, ${pluriel(sales,'commentaire')} à finir.`));return}
-  b.replaceChildren(el('span','',!pret?"La transcription n'est pas encore chargée sur ce téléphone. Tes audios sont gardés.":encours?`Transcription en cours, ${pluriel(reste,'commentaire')} à finir. Garde l'écran allumé.`:`${pluriel(reste,'commentaire')} sans texte. L'audio est gardé.`));
-  if(pret&&!encours&&!prise&&decale()){const k=el('button','mini vif','Transcrire maintenant');k.onclick=()=>{feuVert=true;traiter()};b.append(k)}
+  if(!reste){b.replaceChildren(el('span','',`${bruit()==='pousse'?'Strong':'Light'} noise reduction in progress, ${pluriel(sales,'comment')} left.`));return}
+  b.replaceChildren(el('span','',!pret?"Transcription isn’t loaded on this phone yet. Your audio is saved.":encours?`Transcribing, ${pluriel(reste,'comment')} left. Keep the screen on.`:`${pluriel(reste,'comment')} without text. The audio is saved.`));
+  if(pret&&!encours&&!prise&&decale()){const k=el('button','mini vif','Transcribe now');k.onclick=()=>{feuVert=true;traiter()};b.append(k)}
   if(encours){const j=el('div','jauge'),i=el('i');i.style.width=Math.max(4,progres*100)+'%';j.append(i);b.append(j)}
 }
 
@@ -251,205 +299,295 @@ function majFile(){
 // Tout changement de texte décale les ajouts qui attendent encore leur transcription.
 async function ecrireTexte(m,nouveau,sauf){
   for(const a of [...ajouts(m),prise?.n].filter(a=>a&&a.parent===m.id&&a!==sauf&&a.etat!=='fait')){a.de=suivre(m.texte,nouveau,a.de);a.a=suivre(m.texte,nouveau,a.a);if(a.etat!=='prise')await poser('notes',a)}
-  if(cible?.id===m.id&&document.activeElement?.tagName!=='TEXTAREA'){cible.de=suivre(m.texte,nouveau,cible.de);cible.a=suivre(m.texte,nouveau,cible.a)}
+  if(cible?.id===m.id&&(sauf||document.activeElement?.tagName!=='TEXTAREA')){cible.de=suivre(m.texte,nouveau,cible.de);cible.a=suivre(m.texte,nouveau,cible.a)}
   m.texte=nouveau;await poser('notes',m);
 }
 async function placer(n){
   const m=notes.find(m=>m.id===n.parent);if(!m||m.supprime)return;
-  if(!n.texte){toast("Aucune parole reconnue, le texte n'a pas changé");return rendreNotes(true)}
+  if(!n.texte){toast("No speech recognized, the text hasn’t changed");return}
   const avant=m.texte,x=inserer(avant,n.de,n.a,n.texte);
-  await ecrireTexte(m,x.texte,n);rendreNotes(true);
-  const t=document.querySelector(`#notes textarea[data-id="${m.id}"]`);
-  if(t&&!prise){cible={id:m.id,de:x.fin,a:x.fin};t.closest('.note').classList.add('neuf')}
-  barre();
-  toast(`${n.a>n.de?'Passage remplacé':'Ajout inséré'}, ${nomPage(m.page).toLowerCase()}`,'Annuler',async()=>{n.supprime=true;await poser('notes',n);await ecrireTexte(m,avant);cible=null;rendreNotes(true);barre()});
+  await ecrireTexte(m,x.texte,n);
+  if(ouvert?.id===m.id){majLire(true);if(!prise){cible={id:m.id,de:x.fin,a:x.fin};T.setSelectionRange(x.fin,x.fin);T.scrollTop=T.scrollHeight*x.debut/Math.max(1,x.texte.length)-T.clientHeight/3;T.classList.add('neuf');setTimeout(()=>T.classList.remove('neuf'),2500)}}
+  rendreNotes();barre();
+  toast(`${n.a>n.de?'Passage replaced':'Addition inserted'}, ${nomPage(m.page)}`,'Undo',async()=>{n.supprime=true;await poser('notes',n);await ecrireTexte(m,avant,n);if(ouvert?.id===m.id){cible={id:m.id,de:avant.length,a:avant.length};majLire(true)}rendreNotes();barre()});
 }
 function barre(){
-  const n=prise?.n,b=$('b-ici'),m=cible&&notes.find(m=>m.id===cible.id&&!m.supprime);
-  $('ici').hidden=!miennes().some(n=>n.etat==='fait')&&!n;
-  $('ici').classList.toggle('actif',!!n);
-  if(n){$('t-ici').textContent=prise.reperes||`Enregistrement, ${nomPage(n.page).toLowerCase()}`;b.textContent='Terminer';b.disabled=false;return}
-  b.disabled=!m;b.textContent=m&&cible.a>cible.de?'Redicter ce passage':'Dicter ici';
-  $('t-ici').textContent=m?extrait(m.texte,cible.de,cible.a):"Touche le texte là où tu veux dicter.";
+  const n=prise?.n,b=$('b-ici'),m=ouvert,dedans=!!n?.parent;$('ici').classList.toggle('actif',dedans);if(!m)return;
+  if(dedans){$('t-ici').textContent=prise.reperes;b.textContent='Finish';return}
+  const bout=!cible||cible.de>=m.texte.length;b.textContent=!bout&&cible.a>cible.de?'Re-dictate this passage':bout?'Dictate at the end':'Dictate here';
+  $('t-ici').textContent=bout?'Tap the text to dictate somewhere else.':extrait(m.texte,cible.de,cible.a);
 }
-document.addEventListener('selectionchange',()=>{const t=document.activeElement;if(t?.matches?.('#notes textarea')){cible={id:t.dataset.id,de:t.selectionStart,a:t.selectionEnd};barre()}});
+
+/* ---------- Lire en plein écran ---------- */
+let ouvert=null;const T=$('lire-texte');
+function lire(n){
+  if(prise)return toast("Finish the current recording first");
+  if(lu&&lu!==n.id)fermerSon();
+  ouvert=n;cible={id:n.id,de:n.texte.length,a:n.texte.length};ouvrir('d-lire');majLire(true);T.scrollTop=0;poserSon();barre();
+}
+function majLire(texte){
+  const n=ouvert;if(!n)return;if(texte)T.value=n.texte;
+  const l=ajouts(n),q=l.filter(a=>a.etat!=='fait'),ko=q.some(a=>a.etat==='erreur');
+  $('lire-titre').textContent=nomPage(n.page);$('lire-info').textContent=ko?"One addition couldn’t be transcribed, its audio is saved.":q.length?'Transcribing the addition…':quand(n);
+}
+const placerCible=()=>{if(ouvert&&!prise){cible={id:ouvert.id,de:T.selectionStart,a:T.selectionEnd};barre()}};
+document.addEventListener('selectionchange',()=>{if(document.activeElement===T)placerCible()});
+for(const v of ['click','keyup','select'])T.addEventListener(v,placerCible);
+T.oninput=()=>{if(ouvert){ecrireTexte(ouvert,T.value);placerCible()}};
 $('b-ici').addEventListener('pointerdown',e=>e.preventDefault()); // garde le curseur en place
 $('b-ici').onclick=()=>prise?arreter():cible&&demarrer(cible);
+$('lire-ecoute').onclick=()=>ecouter(ouvert);
+$('d-lire').addEventListener('close',()=>{if(prise?.n.parent)arreter();ouvert=cible=null;poserSon();rendreNotes()});
 
 /* ---------- Relire ---------- */
 // L'audio débruité d'abord ; à défaut l'original du micro ; à défaut le secours.
+const netDe=async n=>bruit()!=='aucun'&&(await tous('net',IDBKeyRange.only(n.id)))[0]?.data;
 async function audio(n){
-  const net=bruit()!=='aucun'&&(await tous('net',IDBKeyRange.only(n.id)))[0];if(net)return wav([net.data]);
+  const net=await netDe(n);if(net)return wav([net]);
   const s=await tous('son',plage(n.id));return s.length?new Blob(s.map(b=>b.data),{type:n.mime}):wav((await tous('pcm',plage(n.id))).map(b=>b.data))}
-function rendreNotes(force){
-  if(!force&&document.activeElement?.closest('#notes textarea'))return;
+const quand=(n,bref)=>[mmss(n.duree+ajouts(n).reduce((a,x)=>a+x.duree,0)),ajouts(n).length&&pluriel(ajouts(n).length,'addition'),bref&&'in short'].filter(Boolean).join(', ');
+function rendreNotes(){
+  if(tire)return;
   const z=$('notes'),l=miennes();
-  if(!l.length)return z.replaceChildren(el('p','vide',"Rien pour l'instant. Choisis une page, appuie sur le bouton rond et parle."));
+  if(!l.length)return z.replaceChildren(el('p','vide',"Nothing yet. Press the round button and speak."));
   const g=new Map;l.forEach(n=>g.set(n.page,[...(g.get(n.page)||[]),n]));
-  z.replaceChildren(...[...g].map(([p,ns])=>{const s=el('section','groupe'),c=el('div');s.dataset.page=p;s.append(el('div','p'+(p?'':' gen'),p||'Général'),c);ns.forEach(n=>c.append(carte(n)));return s}));
+  z.replaceChildren(...[...g].map(([p,ns])=>{const s=el('section','groupe'),c=el('div'),t=el('div','p'+(p?'':' gen'));s.dataset.page=p;if(p)t.append(el('small','','Chapter'),String(p));else t.textContent='General';s.append(t,c);ns.forEach(n=>c.append(carte(n)));return s}));
+  poserSon();
 }
 function carte(n){
-  const c=el('article','note');
+  const c=el('article','note');c.dataset.id=n.id;
   if(n.etat==='fait'){
-    const t=el('textarea');t.value=n.texte;t.rows=1;t.placeholder='Aucune parole reconnue. Écoute l’audio.';t.setAttribute('aria-label',`Texte du commentaire, ${nomPage(n.page)}`);
-    const h=()=>{if(!CSS.supports('field-sizing','content')){t.style.height='auto';t.style.height=t.scrollHeight+'px'}};
-    t.dataset.id=n.id;t.oninput=()=>{h();ecrireTexte(n,t.value)};t.addEventListener('select',()=>{cible={id:n.id,de:t.selectionStart,a:t.selectionEnd};barre()});for(const v of ['click','keyup','input'])t.addEventListener(v,()=>{cible={id:n.id,de:t.selectionStart,a:t.selectionEnd};barre()});requestAnimationFrame(h);c.append(t);
-    for(const a of ajouts(n).filter(a=>a.etat!=='fait')){const l=el('p','attente petit',a.etat==='erreur'?"Un ajout n'a pas pu être transcrit. L'audio est gardé. ":`Ajout de ${mmss(a.duree)} en cours de transcription…`);if(a.etat==='erreur'){const k=el('button','mini vif','Réessayer');k.onclick=()=>{a.etat='attente';rendreNotes();traiter()};l.append(k)}c.append(l)}
-  }else c.append(el('p','attente',n.etat==='encours'?'Transcription en cours…':n.etat==='erreur'?"La transcription a échoué. L'audio est intact.":'En attente de transcription'));
+    const x=essentiel(n.texte),t=el('p','apercu',x.texte||"No speech recognized. Listen to the audio.");t.onclick=()=>lire(n);c.append(el('p','quand',quand(n,x.bref)),t);
+    for(const a of ajouts(n).filter(a=>a.etat!=='fait')){const l=el('p','attente petit',a.etat==='erreur'?"One addition couldn’t be transcribed. The audio is saved.":`Transcribing a ${mmss(a.duree)} addition…`);if(a.etat==='erreur'){const k=el('button','mini vif','Retry');k.onclick=()=>{a.etat='attente';rendreNotes();traiter()};l.append(k)}c.append(l)}
+  }else c.append(el('p','quand',quand(n)),el('p','attente',n.etat==='encours'?'Transcribing…':n.etat==='erreur'?"Transcription failed. The audio is intact.":'Waiting for transcription'));
   const o=el('div','outils'),b=(t,f,v)=>{const k=el('button','mini'+(v?' vif':''),t);k.onclick=f;o.append(k)};
-  b(lu===n.id?'Arrêter':'Écouter',()=>ecouter(n),1);
-  if(n.etat==='erreur')b('Réessayer',()=>{n.etat='attente';rendreNotes();traiter()});
-  b('Refaire',()=>{remplace=n.id;dossier.page=n.page;poser('dossiers',dossier);afficher();monter();toast("Appuie et parle, l'ancien sera remplacé",'Annuler',()=>remplace=null)});
-  b('Supprimer',async()=>{n.supprime=true;await poser('notes',n);rendreNotes();majFile();afficher();const net=setTimeout(async()=>{for(const m of notes.filter(m=>m===n||m.parent===n.id)){if(m===encours||m===nettoie)return;await purger(m.id);notes=notes.filter(x=>x!==m)}},8000);toast('Commentaire supprimé','Annuler',async()=>{clearTimeout(net);delete n.supprime;await poser('notes',n);rendreNotes();afficher();traiter()})});
-  o.append(el('span','heure',mmss(n.duree)));c.append(o);return c;
+  b(lu===n.id?'Stop':'Listen',()=>ecouter(n),1);
+  if(n.etat==='fait')b('Read',()=>lire(n),1);
+  if(n.etat==='erreur')b('Retry',()=>{n.etat='attente';rendreNotes();traiter()});
+  b('Redo',()=>{if(prise)return;remplace=n.id;dossier.page=n.page;poser('dossiers',dossier);afficher();monter();toast("Press and speak, the old one will be replaced",'Undo',()=>remplace=null)});
+  b('Delete',async()=>{if(!await confirmer(n))return;if(lu===n.id)fermerSon();n.supprime=true;await poser('notes',n);rendreNotes();majFile();afficher();const net=setTimeout(async()=>{for(const m of notes.filter(m=>m===n||m.parent===n.id)){if(m===encours||m===nettoie)return;await purger(m.id);notes=notes.filter(x=>x!==m)}},8000);toast('Comment deleted','Undo',async()=>{clearTimeout(net);delete n.supprime;await poser('notes',n);rendreNotes();afficher();traiter()})});
+  c.append(o);return c;
 }
+// Rien ne s'efface sur un seul geste : il faut confirmer, puis « Annuler » reste offert quelques secondes.
+function confirmer(n){
+  const d=$('d-supprimer'),x=n.etat==='fait'&&n.texte?`“${n.texte.length>90?n.texte.slice(0,90).replace(/\s+\S*$/,'')+'…':n.texte}”`:'It hasn’t been transcribed yet.';
+  $('supprimer-quoi').textContent=`${nomPage(n.page)}, ${quand(n)}. The text and audio will be erased. ${x}`;ouvrir('d-supprimer');
+  return new Promise(ok=>{let oui=false;$('b-supprimer').onclick=()=>{oui=true;d.close()};$('b-garder').onclick=()=>d.close();d.addEventListener('close',()=>ok(oui),{once:true})});
+}
+/* La ligne d'écoute : le commentaire et ses ajouts bout à bout, avec le temps exact. */
+const L=$('lecteur'),son=el('div','son'),ligne=el('input','ligne'),ou=el('span'),total=el('span','fin'),jouer=el('button');
+let tire=false,longueur=0;
+{
+  const ico=(b,d,t)=>{b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg>';b.querySelector('path').setAttribute('d',d);b.setAttribute('aria-label',t);return b},saut=s=>()=>aller(L.currentTime+s);
+  const av=ico(el('button'),'M11 6 5 12l6 6M19 6l-6 6 6 6','Back 10 seconds'),ap=ico(el('button'),'m13 6 6 6-6 6M5 6l6 6-6 6','Forward 10 seconds'),c=el('div');av.onclick=saut(-10);ap.onclick=saut(10);
+  ico(jouer,'M8 5v14l11-7z','Play');jouer.onclick=()=>{if(L.paused){if(L.currentTime>=longueur-.15)L.currentTime=0;L.play().catch(()=>{})}else L.pause()};
+  c.append(av,jouer,ap);ligne.type='range';ligne.min=0;ligne.step=.1;ligne.setAttribute('aria-label','Position in the comment');son.append(ligne,ou,c,total);
+  // Toucher la ligne n'importe où suffit : l'iPhone n'accepte sinon que le curseur.
+  const vers=e=>{const q=ligne.getBoundingClientRect();aller(Math.max(0,Math.min(1,(e.clientX-q.left-11)/(q.width-22)))*longueur)};
+  ligne.addEventListener('pointerdown',e=>{e.preventDefault();tire=true;try{ligne.setPointerCapture(e.pointerId)}catch{}vers(e)});
+  ligne.addEventListener('pointermove',e=>{if(tire)vers(e)});
+  for(const v of ['pointerup','pointercancel'])ligne.addEventListener(v,()=>{if(tire){tire=false;rendreNotes()}});
+  ligne.oninput=()=>aller(+ligne.value);
+}
+function aller(t){t=Math.max(0,Math.min(longueur-.05,t));L.currentTime=t;tracer(t)}
+function tracer(t=L.currentTime){ligne.value=t;ligne.style.setProperty('--p',longueur?Math.min(100,t/longueur*100)+'%':'0%');ligne.setAttribute('aria-valuetext',mmss(t));ou.textContent=mmss(t);total.textContent=mmss(longueur)}
+const suivreSon=()=>{if(!lu)return;tracer();if(!L.paused)requestAnimationFrame(suivreSon)};
+L.onplay=L.onpause=()=>{jouer.querySelector('path').setAttribute('d',L.paused?'M8 5v14l11-7z':'M9 5v14M15 5v14');jouer.setAttribute('aria-label',L.paused?'Play':'Pause');suivreSon()};
+function poserSon(){
+  const ici=lu&&(ouvert?.id===lu?$('lire-son'):!ouvert&&document.querySelector(`.note[data-id="${lu}"]`));
+  if(!ici)son.remove();else if(ouvert)ici.append(son);else ici.insertBefore(son,ici.lastElementChild);
+  $('lire-ecoute').hidden=!!(ouvert&&ouvert.id===lu);
+}
+function fermerSon(){L.pause();if(L.src){URL.revokeObjectURL(L.src);L.removeAttribute('src')}lu=null;son.remove();if($('d-lire').open)poserSon()}
 async function ecouter(n){
-  const a=$('lecteur');if(lu===n.id){a.pause();lu=null;return rendreNotes()}
-  await desarmer();
-  const file=[n,...ajouts(n)];lu=n.id;rendreNotes();
-  const suite=async()=>{const x=file.shift();if(!x){lu=null;return rendreNotes()}if(a.src)URL.revokeObjectURL(a.src);a.src=URL.createObjectURL(await audio(x));a.play().catch(()=>{lu=null;rendreNotes();toast('Lecture impossible')})};
-  a.onended=suite;await suite();
+  if(prise)return toast("Finish the current recording first");
+  if(lu===n.id){fermerSon();return rendreNotes()}
+  fermerSon();lu=n.id;await desarmer();
+  const p=[];for(const x of [n,...ajouts(n)]){const net=await netDe(x);p.push(...(net?[net]:(await tous('pcm',plage(x.id))).map(b=>b.data)))}
+  if(lu!==n.id)return;
+  longueur=p.reduce((a,b)=>a+b.byteLength,0)/32000;ligne.max=longueur;L.src=URL.createObjectURL(wav(p));tracer(0);rendreNotes();poserSon();
+  L.play().catch(e=>{if(e.name!=='AbortError')toast('Press play')});
 }
 // La liste vit sous le cockpit : on y descend en faisant défiler.
 const defile=$('defile'),monter=()=>defile.scrollTo({top:0,behavior:'smooth'});
 defile.addEventListener('scroll',()=>{
   const v=defile.scrollTop>defile.clientHeight*.45;r.montrer(defile.scrollTop<defile.clientHeight*.86);if(v===enListe)return;
   enListe=v;document.body.classList.toggle('en-liste',v);barre();
-  if(!v){cible=null;document.activeElement?.blur()} // les touches du Vibe Key reviennent à l'enregistrement
+  if(!v){document.activeElement?.blur();garder()} // les touches du Vibe Key reviennent à l'enregistrement
 },{passive:true});
 $('b-liste').onclick=()=>{const g=document.querySelector(`.groupe[data-page="${dossier.page}"]`);(g?.previousElementSibling?g:$('liste')).scrollIntoView({behavior:'smooth',block:'start'})};
 $('b-haut').onclick=monter;
 
 /* ---------- Envoyer ---------- */
 let colis=null,lot=0;
-const propre=s=>s.replace(/[\\/:*?"<>|]+/g,' ').trim()||'Proposition';
+const propre=s=>s.replace(/[\\/:*?"<>|]+/g,' ').trim()||'Proposal';
 const quoi=()=>document.querySelector('[name=quoi]:checked').value;
 const ext=a=>a.type.includes('mp4')?'m4a':a.type.includes('webm')?'webm':'wav';
 async function preparer(){
   const moi=++lot,l=miennes(),b=$('bilan');
-  colis=null;$('b-tout').disabled=true;$('b-tout').textContent='Préparation…';
-  if(!l.length){b.replaceChildren(el('p','','Aucun commentaire à envoyer.'));$('b-tout').textContent='Rien à envoyer';$('choix-quoi').hidden=true;return}
+  colis=null;$('b-tout').disabled=true;$('b-tout').textContent='Preparing…';
+  if(!l.length){b.replaceChildren(el('p','','No comments to send.'));$('b-tout').textContent='Nothing to send';$('choix-quoi').hidden=true;return}
   $('choix-quoi').hidden=false;
   const manque=l.flatMap(n=>[n,...ajouts(n)]).filter(n=>n.etat!=='fait').length,rang={},sons=[],groupes=[];
   for(const n of l){
-    const k=rang[n.page]=(rang[n.page]||0)+1,racine=`${n.page?'Page '+p2(n.page):'Général'} - commentaire ${k}`,noms=[],d=new Date(n.cree);
-    for(const [i,m] of [n,...ajouts(n)].entries()){const a=await audio(m);if(moi!==lot)return;const f=`${racine}${i?` - ajout ${i}`:''}.${ext(a)}`;noms.push(f);sons.push({nom:f,blob:a})}
-    let g=groupes.at(-1);if(!g||g.page!==n.page)groupes.push(g={page:n.page,titre:n.page?`Page ${n.page}`:'Commentaires généraux',notes:[]});
-    g.notes.push({entete:`Commentaire ${k}, dicté à ${p2(d.getHours())} h ${p2(d.getMinutes())}. Audio : ${noms.join(', ')}`,
-      texte:(n.etat==='fait'?(n.texte||"[Aucune parole reconnue, écouter l'audio]"):"[Non transcrit, écouter l'audio]")+(ajouts(n).some(a=>a.etat!=='fait')?"\n[Un ajout n'est pas transcrit, écouter l'audio]":'')});
+    const k=rang[n.page]=(rang[n.page]||0)+1,racine=`${n.page?'Chapter '+p2(n.page):'General'} - comment ${k}`,noms=[],d=new Date(n.cree);
+    for(const [i,m] of [n,...ajouts(n)].entries()){const a=await audio(m);if(moi!==lot)return;const f=`${racine}${i?` - addition ${i}`:''}.${ext(a)}`;noms.push(f);sons.push({nom:f,blob:a})}
+    let g=groupes.at(-1);if(!g||g.page!==n.page)groupes.push(g={page:n.page,titre:nomPage(n.page),notes:[]});
+    g.notes.push({entete:`Comment ${k}, dictated at ${heure(d)}. Audio: ${noms.join(', ')}`,
+      texte:(n.etat==='fait'?(n.texte||"[No speech recognized, listen to the audio]"):"[Not transcribed, listen to the audio]")+(ajouts(n).some(a=>a.etat!=='fait')?"\n[One addition isn’t transcribed, listen to the audio]":'')});
   }
-  const j=new Date(),base=`${propre(dossier.nom)} - ${j.getFullYear()}-${p2(j.getMonth()+1)}-${p2(j.getDate())}`,pages=groupes.filter(g=>g.page).length;
-  const w=word(`Commentaires sur ${dossier.nom}`,`${j.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'})}. ${pluriel(l.length,'commentaire')}${pages?` sur ${pluriel(pages,'page')}`:''}. Texte transcrit automatiquement : en cas de doute, l'audio fait foi.`,groupes);
+  const j=new Date(),base=`${propre(dossier.nom)} - ${j.getFullYear()}-${p2(j.getMonth()+1)}-${p2(j.getDate())}`,num=groupes.map(g=>g.page).filter(Boolean),et=l=>l.length>1?l.slice(0,-1).join(', ')+' and '+l.at(-1):l.join('');
+  const contenu=[groupes.some(g=>!g.page)&&'General',num.length&&`Chapter${num.length>1?'s':''} ${et(num)}`].filter(Boolean).join(', ');
+  const w=word(`Comments on ${dossier.nom}`,`${j.toLocaleDateString('en-US',{day:'numeric',month:'long',year:'numeric'})}. ${pluriel(l.length,'comment')}: ${contenu}. Transcribed automatically: when in doubt, trust the audio.`,groupes);
   const octets=await Promise.all(sons.map(s=>s.blob.arrayBuffer()));if(moi!==lot)return;
   const audios=sons.map((s,i)=>({nom:'Audio/'+s.nom,data:octets[i]})),fic=(d,n,t)=>new File([d],n,{type:t});
   colis={
-    tout:fic(zip([{nom:`Commentaires - ${base}.docx`,data:await w.arrayBuffer()},...audios]),`Commentaires - ${base}.zip`,'application/zip'),
-    texte:fic(w,`Commentaires - ${base}.docx`,w.type),
-    audio:sons.length===1?fic(octets[0],sons[0].nom,sons[0].blob.type):fic(zip(audios.map(a=>({...a,nom:a.nom.slice(6)}))),`Audios - ${base}.zip`,'application/zip')
+    tout:fic(zip([{nom:`Comments - ${base}.docx`,data:await w.arrayBuffer()},...audios]),`Comments - ${base}.zip`,'application/zip'),
+    texte:fic(w,`Comments - ${base}.docx`,w.type),
+    audio:sons.length===1?fic(octets[0],sons[0].nom,sons[0].blob.type):fic(zip(audios.map(a=>({...a,nom:a.nom.slice(6)}))),`Audio - ${base}.zip`,'application/zip')
   };
-  colis.manque=manque;colis.n=l.length;bilan();
+  colis.manque=manque;colis.n=l.length;colis.contenu=contenu;colis.nom=dossier.nom;colis.dossier=dossier.id;bilan();
 }
 function bilan(){
-  if(!colis)return;const q=quoi(),f=colis[q],mo=f.size/1e6,b=$('bilan'),taille=mo<.1?'moins de 0,1 Mo':mo.toLocaleString('fr-FR',{maximumFractionDigits:1})+' Mo',nb=pluriel(colis.n,'commentaire');
-  b.replaceChildren(el('p','',q==='tout'?`${nb} : un Word et les audios, réunis dans un fichier de ${taille}.`:q==='texte'?`${nb} dans un Word, classés par page, ${taille}.`:`${nb} en audio, ${taille}.`));
-  if(colis.manque&&q!=='audio')b.append(el('p','',`${pluriel(colis.manque,'enregistrement')} sans texte pour l'instant. ${q==='tout'?"Tu peux attendre, ou envoyer : l'audio y est.":"Attends la fin, ou joins l'audio."}`));
-  $('b-tout').textContent='Envoyer';$('b-tout').disabled=false;
+  if(!colis)return;const q=quoi(),f=colis[q],mo=f.size/1e6,b=$('bilan'),taille=mo<.1?'under 0.1 MB':mo.toLocaleString('en-US',{maximumFractionDigits:1})+' MB',nb=pluriel(colis.n,'comment');
+  b.replaceChildren(el('p','fort',`Full proposal: ${colis.contenu}.`),el('p','',q==='tout'?`${nb}: one Word document and the audio, in a single ${taille} file.`:q==='texte'?`${nb} in one Word document, sorted by chapter, ${taille}.`:`${nb} as audio, ${taille}.`));
+  if(colis.manque&&q!=='audio')b.append(el('p','',`${pluriel(colis.manque,'recording')} without text so far. ${q==='tout'?"You can wait, or send now: the audio is included.":"Wait until it’s done, or include the audio."}`));
+  if(f.size>2e7)b.append(el('p','lourd','Over 20 MB: many inboxes will reject it. Use OneDrive or AirDrop, or send the text only.'));
+  $('b-tout').textContent='Send';$('b-tout').disabled=false;
 }
 document.querySelectorAll('[name=quoi]').forEach(i=>i.onchange=bilan);
-async function partager(f){
+async function partager(f,suivi){
   if(!f)return;
-  if(!navigator.canShare?.({files:[f]}))return telecharger(f);
-  try{await navigator.share({files:[f]});toast('Fichier transmis')}catch(e){if(e.name!=='AbortError')telecharger(f)}
+  if(!navigator.canShare?.({files:[f]})){telecharger(f);return suivi?.('Saved on the phone')}
+  try{await navigator.share({files:[f]});toast('File handed over');await suivi?.('Handed over')}catch(e){if(e.name!=='AbortError'){telecharger(f);await suivi?.('Saved on the phone')}}
 }
-function telecharger(f){const a=el('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast('Fichier enregistré dans les téléchargements')}
+function telecharger(f){const a=el('a');a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);toast('File saved to downloads')}
 $('b-envoi').onclick=()=>{ouvrir('d-envoi');preparer()};
-$('b-tout').onclick=()=>partager(colis?.[quoi()]);
+$('b-tout').onclick=()=>{const c=colis,q=quoi();if(c)partager(c[q],voie=>archiver(c,q,voie))};
+
+/* ---------- Sending history ---------- */
+const GARDES=5,poidsClair=o=>o<1e5?'under 0.1 MB':(o/1e6).toLocaleString('en-US',{maximumFractionDigits:1})+' MB';
+async function archiver(c,q,voie){
+  const f=c[q],v={id:uid(),date:Date.now(),dossier:c.dossier,nom:c.nom,contenu:c.contenu,n:c.n,quoi:q,taille:f.size,fichier:f.name,type:f.type,voie,a:''};
+  try{await poser('envois',{...v,data:await f.arrayBuffer()})}catch{await poser('envois',v)} // place insuffisante : la ligne reste, sans le fichier
+  for(const x of (await tous('envois')).filter(x=>x.data).sort((a,b)=>b.date-a.date).slice(GARDES)){delete x.data;await poser('envois',x)}
+}
+async function rendreHisto(){
+  const l=(await tous('envois')).sort((a,b)=>b.date-a.date),z=$('histo');
+  if(!l.length)return z.replaceChildren(el('p','vide',"Nothing sent yet."));
+  z.replaceChildren(...l.map(v=>{
+    const c=el('article','envoi'),d=new Date(v.date),bas=el('div'),i=el('input');
+    c.append(el('b','',v.nom),el('p','',`${d.toLocaleDateString('en-US',{weekday:'long',day:'numeric',month:'long'})} at ${heure(d)}. ${v.voie}.`),
+      el('p','',`${{tout:'Text and audio',texte:'Text',audio:'Audio'}[v.quoi]}, ${pluriel(v.n,'comment')}, ${poidsClair(v.taille)}. ${v.contenu}.`));
+    i.placeholder='Sent to?';i.value=v.a;i.autocomplete='off';i.setAttribute('aria-label','Recipient, for your records');i.onchange=()=>{v.a=i.value.trim();poser('envois',v)};i.onkeydown=e=>{if(e.key==='Enter')i.blur()};bas.append(i);
+    if(v.data){const f=new File([v.data],v.fichier,{type:v.type}),k=el('button','mini vif','Resend');k.onclick=()=>partager(f,async voie=>{await poser('envois',{...v,id:uid(),date:Date.now(),voie,a:''});delete v.data;await poser('envois',v);rendreHisto()});bas.append(k)}
+    c.append(bas);return c}));
+}
+$('b-histo').onclick=async()=>{$('d-envoi').close();ouvrir('d-histo');await rendreHisto()};
 
 /* ---------- Propositions ---------- */
+// Poids d'un envoi complet, estimé sans fabriquer le fichier : le son débruité pèse 32 000 octets par seconde.
+async function poidsDossier(d){
+  let t=1e4;
+  for(const n of miennes(d).flatMap(n=>[n,...ajouts(n)])){
+    if(bruit()!=='aucun'&&(n.net||n.rate!==bruit())){t+=n.duree*32000;continue}
+    if(n.octets==null)n.octets=(await tous('son',plage(n.id))).reduce((a,b)=>a+b.data.byteLength,0);
+    t+=n.octets||n.duree*32000;
+  }
+  return t;
+}
 function rendreDossiers(){
   $('liste-dossiers').replaceChildren(...dossiers.map(d=>{
     const l=el('div','ligne-dossier'+(d===dossier?' actif':'')),c=el('button','choix'),nb=miennes(d).length;
-    c.append(el('b','',d.nom),el('span','',nb?pluriel(nb,'commentaire'):'Aucun commentaire'));c.onclick=()=>{choisir(d);$('d-dossiers').close()};
-    const rn=el('button','mini','Renommer');
+    const info=el('span','',nb?pluriel(nb,'comment'):'No comments');c.append(el('b','',d.nom),info);if(nb)poidsDossier(d).then(o=>{info.textContent=`${pluriel(nb,'comment')}, ${o<1e5?'':'about '}${poidsClair(o)} to send`});c.onclick=()=>{choisir(d);$('d-dossiers').close()};
+    const rn=el('button','mini','Rename');
     rn.onclick=()=>{
-      const i=el('input');i.value=d.nom;i.setAttribute('aria-label','Nouveau nom');
+      const i=el('input');i.value=d.nom;i.setAttribute('aria-label','New name');
       i.onblur=()=>{const v=i.value.trim();if(v){d.nom=v;poser('dossiers',d)}rendreDossiers();afficher()};i.onkeydown=e=>{if(e.key==='Enter')i.blur()};
       l.replaceChildren(i);i.focus();i.select()};
     l.append(c,rn);
-    if(dossiers.length>1&&!nb){const x=el('button','mini','Retirer');x.onclick=async()=>{await effacer('dossiers',d.id);dossiers=dossiers.filter(k=>k!==d);if(d===dossier)choisir(dossiers[0]);rendreDossiers()};l.append(x)}
+    if(dossiers.length>1&&!nb){const x=el('button','mini','Remove');x.onclick=async()=>{await effacer('dossiers',d.id);dossiers=dossiers.filter(k=>k!==d);if(d===dossier)choisir(dossiers[0]);rendreDossiers()};l.append(x)}
     return l}));
 }
-function choisir(d){dossier=d;ls['altitude.dossier']=d.id;remplace=cible=null;afficher(1);rendreNotes(true);majFile();barre()}
+function choisir(d){dossier=d;ls['altitude.dossier']=d.id;d.page=0;remplace=cible=null;fermerSon();afficher(1);rendreNotes();majFile();barre()}
 $('b-dossier').onclick=()=>{if(prise)return;ouvrir('d-dossiers');rendreDossiers()};
 $('f-dossier').onsubmit=async e=>{
   e.preventDefault();const v=$('i-dossier').value.trim();if(!v)return;
-  const d={id:uid(),nom:v,cree:Date.now(),page:1};await poser('dossiers',d);dossiers.push(d);$('i-dossier').value='';choisir(d);$('d-dossiers').close()};
+  const d={id:uid(),nom:v,cree:Date.now(),page:0};await poser('dossiers',d);dossiers.push(d);$('i-dossier').value='';choisir(d);$('d-dossiers').close()};
 
-/* ---------- Avant le décollage ---------- */
+/* ---------- Before takeoff ---------- */
 let charge=null,essai=false,choixModele=modele();
 async function etat(){
   pret=await present(modele());
   const place=await navigator.storage?.estimate?.().catch(()=>null),e={ecran:autonome(),hors:!!navigator.serviceWorker?.controller,micro:!!ls['altitude.micro.teste'],texte:pret,place};
   const faits=[e.ecran||!iPhone,e.hors,e.micro,e.texte].filter(Boolean).length;
-  $('b-prep').classList.toggle('ok',faits===4);$('etat-txt').textContent=faits===4?'Prêt hors ligne':`À préparer, ${faits} sur 4`;
+  $('b-prep').classList.toggle('ok',faits===4);$('etat-txt').textContent=faits===4?'Ready offline':`Setup, ${faits} of 4`;
   return e;
 }
 async function checks(){
   const e=await etat();if(!$('d-prep').open)return;
   const li=(ok,t,d,...a)=>{const l=el('li',ok===true?'ok':ok===false?'ko':ok||''),c=el('div'),act=el('div','actions');c.append(el('b','',t),el('p','',d));a.filter(Boolean).forEach(x=>(x.tagName==='BUTTON'?act:c).append(x));if(act.children.length)c.append(act);l.append(el('i'),c);return l};
   const bt=(t,f,fort)=>{const b=el('button',fort?'fort':'',t);b.onclick=f;return b},L=[];
-  L.push(li(e.ecran,"Sur l'écran d'accueil",e.ecran?"C'est bien l'application installée.":"Dans Safari : bouton Partager, puis « Sur l'écran d'accueil ». Ouvre ensuite Altitude depuis son icône avant de faire la suite."));
-  L.push(li(e.hors,"S'ouvre sans Internet",e.hors?'Tout est gardé sur le téléphone.':"Ferme l'application et rouvre-la une fois avec Internet."));
+  L.push(li(e.ecran,"On the Home Screen",e.ecran?"This is the installed app.":"In Safari: Share button, then “Add to Home Screen”. Then open Altitude from its icon before going on."));
+  L.push(li(e.hors,"Opens without Internet",e.hors?'Everything is stored on the phone.':"Close the app and reopen it once with Internet."));
   let sel=null;
   const dev=(await navigator.mediaDevices?.enumerateDevices?.().catch(()=>[])||[]).filter(d=>d.kind==='audioinput'&&d.label&&!/^(default|communications)$/.test(d.deviceId));
   if(dev.length>1){
-    sel=el('select');sel.setAttribute('aria-label','Choisir le micro');sel.append(new Option('Micro choisi par le téléphone',''));dev.forEach(d=>sel.append(new Option(nomMicro(d.label),d.deviceId)));sel.value=ls['altitude.micro']||'';
+    sel=el('select');sel.setAttribute('aria-label','Choose the mic');sel.append(new Option('Mic chosen by the phone',''));dev.forEach(d=>sel.append(new Option(nomMicro(d.label),d.deviceId)));sel.value=ls['altitude.micro']||'';
     sel.onchange=async()=>{if(sel.value)ls['altitude.micro']=sel.value;else delete ls['altitude.micro'];delete ls['altitude.micro.teste'];await desarmer();checks()};
   }
-  L.push(li(e.micro,'Micro',essai?'Parle normalement…':e.micro?`Entendu : ${nomMicro(ls['altitude.micro.teste'])}. Le bruit de fond sera filtré.`:'Branche le récepteur du Vibe Key, puis parle trois secondes.',sel,bt(essai?'Écoute en cours':e.micro?"Refaire l'essai":'Tester le micro',testerMicro,!e.micro)));
-  const titre='Transcription sans Internet';
-  if(charge){const j=el('div','jauge'),i=el('i');i.id='j-modele';i.style.width=charge.v*100+'%';j.append(i);L.push(li(null,titre,"Téléchargement en cours. Garde l'écran allumé.",j))}
+  L.push(li(e.micro,'Microphone',essai?'Speak normally…':e.micro?`Heard: ${nomMicro(ls['altitude.micro.teste'])}. Background noise will be filtered.`:'Plug in the Vibe Key receiver, then speak for three seconds.',sel,bt(essai?'Listening':e.micro?"Test again":'Test the mic',testerMicro,!e.micro)));
+  const titre='Offline transcription';
+  if(charge){const j=el('div','jauge'),i=el('i');i.id='j-modele';i.style.width=charge.v*100+'%';j.append(i);L.push(li(null,titre,"Downloading. Keep the screen on.",j))}
   else{
     const actuel=choixModele===modele(),ici=await present(choixModele),nom=MODELES[choixModele].nom.toLowerCase(),autre=choixModele==='precis'?'rapide':'precis';
-    L.push(li(e.texte,titre,charge===false?'Le téléchargement a été coupé. Il reprendra là où il en était.':ici?`Version ${nom} chargée.`:`Version ${nom}, ${Math.round((poids(choixModele)+(choixModele==='precis'?poids('rapide')-poids('rapide',1):0))/1e6)} Mo. À charger en Wi-Fi.`,
-      !(ici&&actuel)&&bt(ici?'Utiliser celle-ci':'Charger',()=>chargerModele(choixModele),true),bt(`Voir la version ${MODELES[autre].nom.toLowerCase()}`,()=>{choixModele=autre;checks()})));
+    L.push(li(e.texte,titre,charge===false?'The download was interrupted. It will pick up where it left off.':ici?`${MODELES[choixModele].nom} version loaded.`:`${MODELES[choixModele].nom} version, ${Math.round((poids(choixModele)+(choixModele==='precis'?poids('rapide')-poids('rapide',1):0))/1e6)} MB. Load it over Wi-Fi.`,
+      !(ici&&actuel)&&bt(ici?'Use this one':'Load',()=>chargerModele(choixModele),true),bt(`See the ${MODELES[autre].nom.toLowerCase()} version`,()=>{choixModele=autre;checks()})));
   }
   const choix=(nom,val,opts,f)=>{const g=el('div','seg');g.setAttribute('role','radiogroup');g.setAttribute('aria-label',nom);for(const [v,t] of opts){const k=el('button',v===val?'pris':'',t);k.setAttribute('role','radio');k.setAttribute('aria-checked',v===val);k.onclick=()=>{f(v);checks()};g.append(k)}return g};
-  L.push(li('libre','Débruiteur',{aucun:"Le son est livré tel que le micro l'a pris.",leger:'Retire le souffle de la cabine en quelques secondes.',pousse:'Nettoie davantage, mais demande bien plus de calcul. À choisir quand rien ne presse.'}[bruit()]+" L'original est toujours gardé : tu peux changer après coup.",
-    choix('Débruiteur',bruit(),[['aucun','Aucun'],['leger','Léger'],['pousse','Poussé']],v=>{ls['altitude.bruit']=v;nettoyer()})));
-  L.push(li('libre','Quand transcrire',decale()?'Le téléphone enregistre seulement. Tu lances la transcription quand tu veux, depuis la liste.':'Le texte arrive peu après chaque commentaire.',
-    choix('Quand transcrire',decale()?'tard':'suite',[['suite',"Au fil de l'eau"],['tard','En décalé']],v=>{ls['altitude.quand']=v;traiter()})));
-  const nomT={rec:'Enregistrer',suivante:'Page suivante',precedente:'Page précédente'};
-  L.push(li(touches.rec?true:null,'Touches du Vibe Key, facultatif',apprend?`Appuie sur la touche pour « ${nomT[apprend]} ».`:'Choisis une action, puis appuie sur la touche qui la commandera.',...Object.keys(nomT).map(k=>bt(nomT[k]+(touches[k]?' ✓':''),ev=>{ev.currentTarget.blur();apprend=k;checks()}))));
-  if(e.place?.quota){const libre=e.place.quota-e.place.usage;L.push(li(libre>3e8,'Place disponible',`Environ ${Math.floor(libre/4.4e6/60).toLocaleString('fr-FR')} heures de dictée.`))}
+  L.push(li('libre','Noise reduction',{aucun:"Audio is delivered exactly as the mic picked it up.",leger:'Removes cabin noise in a few seconds.',pousse:'Cleans more deeply but takes much longer. Best when you’re not in a hurry.'}[bruit()]+" The original is always kept, so you can change this later.",
+    choix('Noise reduction',bruit(),[['aucun','None'],['leger','Light'],['pousse','Strong']],v=>{ls['altitude.bruit']=v;nettoyer()})));
+  L.push(li('libre','When to transcribe',decale()?'The phone only records. Start transcription whenever you like, from the list.':'Text appears shortly after each comment.',
+    choix('When to transcribe',decale()?'tard':'suite',[['suite',"As you go"],['tard','Later']],v=>{ls['altitude.quand']=v;traiter()})));
+  const nomA=k=>Object.keys(ACTIONS).find(a=>touche(a)===k);
+  L.push(li(ls['altitude.vibe']?true:'libre','Vibe Key buttons',
+    apprend?(sourd===0?"The phone didn’t receive anything. Check that the receiver is plugged in, then press again.":`Press the button for “${ACTIONS[apprend]}”.`)
+    :recue?`Received: ${joli(recue)}. ${nomA(recue)?`That’s “${ACTIONS[nomA(recue)]}”.`:"No action assigned. Choose one below, then press again."}`
+    :"They’re already set up. Press the mic button to check: its name will show here.",
+    choix('Mic button',maintien()?'maintien':'appui',[['maintien','Hold'],['appui','Tap']],v=>{ls['altitude.bouton']=v}),
+    el('p','',maintien()?'Hold to record, release to pause. “Finish” or moving to another chapter ends the comment.':'Tap to start, tap again to finish.'),
+    ...Object.keys(ACTIONS).map(k=>bt(ACTIONS[k]+(perso[k]?' ✓':''),ev=>{ev.currentTarget.blur();apprend=k;recue=null;clearTimeout(sourd);sourd=setTimeout(()=>{if(apprend===k){sourd=0;checks()}},7000);garder(true);checks()})),
+    Object.keys(perso).length&&bt("Reset to default",()=>{perso={};delete ls['altitude.commandes'];recue=null;checks()})));
+  if(e.place?.quota){const libre=e.place.quota-e.place.usage;L.push(li(libre>3e8,'Available space',`About ${Math.floor(libre/4.4e6/60).toLocaleString('en-US')} hours of dictation.`))}
   $('checks').replaceChildren(...L);
 }
 async function testerMicro(){
   if(essai||prise)return;essai=true;let m;const p=armer();checks();
-  try{m=await p}catch(e){essai=false;checks();toast(e.name==='NotAllowedError'?'Accès au micro refusé':'Le micro ne répond pas');return}
+  try{m=await p}catch(e){essai=false;checks();toast(e.name==='NotAllowedError'?'Mic access denied':'The mic isn’t responding');return}
   let max=0,forts=0;m.surNiveau=v=>{max=Math.max(max,v);if(v>.02)forts++};
   await new Promise(s=>setTimeout(s,3500));m.surNiveau=null;essai=false;
-  if(forts>6){ls['altitude.micro.teste']=m.piste.label||'téléphone';toast(`${nomMicro(m.piste.label)} : je t'entends`)}
-  else{delete ls['altitude.micro.teste'];toast(max<.001?"Ce micro n'envoie aucun son":'Trop faible, rapproche-toi du micro')}
+  if(forts>6){ls['altitude.micro.teste']=m.piste.label||'phone';toast(`${nomMicro(m.piste.label)}: I can hear you`)}
+  else{delete ls['altitude.micro.teste'];toast(max<.001?"This mic isn’t sending any sound":'Too quiet, move closer to the mic')}
   clearTimeout(repos);repos=setTimeout(desarmer,5000);checks();
 }
 async function chargerModele(m){
   if(charge)return;
-  if(iPhone&&!autonome()){toast("Installe d'abord Altitude sur l'écran d'accueil");return}
+  if(iPhone&&!autonome()){toast("Add Altitude to the Home Screen first");return}
   charge={v:0};navigator.storage?.persist?.();checks();let v;try{v=await navigator.wakeLock?.request('screen')}catch{}
   const avance=x=>{charge.v=x;const j=$('j-modele');if(j)j.style.width=x*100+'%'};
-  try{await charger(m,x=>{avance(m==='precis'?x*.77:x)});if(m==='precis')await charger('rapide',x=>avance(.77+x*.23));ls['altitude.modele']=m;charge=null;toast('Transcription prête')}
+  try{await charger(m,x=>{avance(m==='precis'?x*.77:x)});if(m==='precis')await charger('rapide',x=>avance(.77+x*.23));ls['altitude.modele']=m;charge=null;toast('Transcription ready')}
   catch(e){console.error('chargement',e);charge=false}
   v?.release();await checks();if(charge===false)charge=null;await etat();traiter();
 }
-$('b-prep').onclick=()=>{if(prise)return;ouvrir('d-prep');checks()};
+$('b-prep').onclick=()=>{if(prise)return;recue=null;ouvrir('d-prep');checks();garder(true)};
+$('d-prep').addEventListener('cancel',e=>{if(apprend)e.preventDefault()});
 $('d-prep').addEventListener('close',()=>{apprend=null});
 
 /* ---------- Tiroirs ---------- */
 function ouvrir(id){const h=$(id).querySelector('h2');h.tabIndex=-1;h.autofocus=true;$(id).showModal()}
 document.querySelectorAll('dialog').forEach(d=>{
   d.querySelector('.fermer').onclick=()=>d.close();
-  d.addEventListener('close',()=>document.activeElement?.blur()); // les touches du Vibe Key reviennent à l'enregistrement
+  d.addEventListener('close',()=>{document.activeElement?.blur();setTimeout(garder,60)}); // les touches du Vibe Key reviennent à l'enregistrement
   d.addEventListener('click',e=>{if(e.target===d&&e.clientY<d.getBoundingClientRect().top)d.close()});
   let y=null;
   d.addEventListener('touchstart',e=>{const t=e.touches[0].clientY;y=d.scrollTop<=0&&t-d.getBoundingClientRect().top<70?t:null},{passive:true});
@@ -460,13 +598,14 @@ const vv=visualViewport,clavier=()=>{const b=document.documentElement.style;b.se
 if(vv){vv.addEventListener('resize',clavier);vv.addEventListener('scroll',clavier);clavier()}
 
 /* ---------- Démarrage ---------- */
-afficher();$('micro-nom').textContent=ls['altitude.micro.nom']?'Dernier micro : '+nomMicro(ls['altitude.micro.nom']):'';
+afficher();$('micro-nom').textContent=ls['altitude.micro.nom']?'Last mic: '+nomMicro(ls['altitude.micro.nom']):'';
 if('serviceWorker' in navigator){
-  const sw=navigator.serviceWorker;sw.register('sw.js').catch(e=>console.error('sw',e));
+  const sw=navigator.serviceWorker;if(sw.controller)sw.addEventListener('controllerchange',()=>toast('New version ready','Open',()=>{if(!prise)location.reload()}),{once:true});
+  sw.register('sw.js').catch(e=>console.error('sw',e));
   const pris=()=>sw.controller||new Promise(ok=>sw.addEventListener('controllerchange',ok,{once:true}));
   await Promise.race([pris(),new Promise(s=>setTimeout(s,8000))]);
   // Un seul rechargement, pour activer le calcul sur plusieurs cœurs.
   if(sw.controller&&!crossOriginIsolated&&!sessionStorage.iso&&!prise){sessionStorage.iso=1;location.reload()}
 }
-await etat();majFile();traiter();
+await etat();majFile();traiter();garder();
 document.documentElement.dataset.pret='1';
