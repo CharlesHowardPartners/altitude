@@ -43,7 +43,7 @@
   <section id="commandes">
     <p id="chrono" aria-live="off">Press and speak</p>
     <div class="rangee">
-      <button id="b-liste" class="rond"><b id="compte">0</b><span>Review</span></button>
+      <button id="b-liste" class="rond"><b><span id="compte-ici">0</span><small> / <span id="compte">0</span></small></b><span>Review</span></button>
       <button id="b-pause" class="rond"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><span>Pause</span></button>
       <button id="b-rec" aria-label="Record a comment" aria-pressed="false">
         <svg id="ticks" viewBox="0 0 160 160" aria-hidden="true"></svg><i class="coeur"></i>
@@ -56,7 +56,7 @@
 </main>
 
 <section id="liste" aria-label="Recorded comments">
-  <div class="tete"><div class="poignee"></div><h2>Comments</h2><button id="b-haut" aria-label="Back to recording"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></div>
+  <div class="tete"><div class="poignee"></div><div><h2>Comments</h2><p id="somme"><span id="somme-ici"></span><span id="somme-tout"></span></p></div><button id="b-haut" aria-label="Back to recording"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></div>
   <div id="file" class="file" hidden></div><div id="notes"></div>
 </section>
 </div>
@@ -102,7 +102,7 @@
 
 <dialog id="d-prep" class="haut"><div class="poignee"></div><div class="tete"><h2>Before takeoff</h2><button class="fermer" aria-label="Close"></button></div>
   <ol id="checks"></ol>
-  <p class="pied"><img src="picto.svg" alt="Howard Partners" width="34" height="34"><span>Your recordings stay on this phone until you send them. Version 2.</span></p>
+  <p class="pied"><img src="picto.svg" alt="Howard Partners" width="34" height="34"><span>Your recordings stay on this phone until you send them. Version 3.</span></p>
 </dialog>
 
 <div id="toast" popover="manual" role="status"></div>

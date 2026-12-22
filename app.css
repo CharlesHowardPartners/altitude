@@ -115,7 +115,7 @@ form{display:flex;gap:10px;margin-top:12px}
 #liste .poignee{position:absolute;left:50%;top:9px;margin:0 0 0 -19px;transition:opacity .2s}.en-liste #liste .poignee{opacity:0}
 #liste h2{font-size:24px;font-weight:400}.en-liste #liste h2{font-size:30px;font-weight:300}
 #b-haut{width:44px;height:44px;margin-right:-10px;display:grid;place-items:center;opacity:0;transition:opacity .3s}.en-liste #b-haut{opacity:1}#b-haut svg{width:26px}
-.groupe{scroll-margin-top:calc(env(safe-area-inset-top) + 68px)}
+.groupe{scroll-margin-top:calc(env(safe-area-inset-top) + 68px + 46px)}
 #d-lire{height:var(--vue,100dvh);max-height:none;padding:calc(env(safe-area-inset-top) + 14px) 20px 0;border:0;border-radius:0;background:#0a0d12;overflow:hidden}
 #d-lire[open]{display:flex;flex-direction:column}
 #d-lire .tete{margin-bottom:4px}#lire-info{color:var(--sourd);font-size:14px}
@@ -125,6 +125,8 @@ form{display:flex;gap:10px;margin-top:12px}
 #supprimer-quoi{color:var(--sourd);margin-bottom:18px;overflow-wrap:anywhere}.danger{color:#ff8a6b}
 .seg+p{margin-top:8px}
 #bilan .lourd{color:#ffb199}
+.rond b small{font-size:.62em;font-weight:500;color:var(--sourd)}
+#somme{color:var(--sourd);font-size:15px;font-variant-numeric:tabular-nums;margin-top:2px}#somme{opacity:0;transition:opacity .3s}.en-liste #somme{opacity:1}#somme span{display:block}#somme-ici{color:var(--texte)}
 #bilan .fort{color:var(--texte);font-weight:600}
 .envoi{padding:14px 0;border-top:1px solid var(--filet)}.envoi b{font-weight:600;font-size:17px}.envoi p{color:var(--sourd);font-size:15px}.envoi div{display:flex;gap:10px;margin-top:10px;align-items:center}.envoi input{padding:10px 13px;font-size:16px}
 #t-ici{color:var(--sourd);font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

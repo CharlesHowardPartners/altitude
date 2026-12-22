@@ -1,4 +1,4 @@
-const V='altitude-app-2',MODELE='altitude-modele-1';
+const V='altitude-app-3',MODELE='altitude-modele-1';
 const FICHIERS=['./','index.html','app.css','app.js','relief.js','exporter.js','texte.js','modeles.js','capture.js','nettoyeur.js','vendor/gtcrn.js','vendor/gtcrn.wasm','transcripteur.js','manifest.webmanifest','picto.svg','icone-180.png','icone-192.png','icone-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(V).then(c=>c.addAll(FICHIERS.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(n=>n.startsWith('altitude-app-')&&n!==V).map(n=>caches.delete(n)))).then(()=>self.clients.claim())));

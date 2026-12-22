@@ -68,8 +68,14 @@ function afficher(sens){
   if(sens){void num.offsetWidth;num.classList.add(sens>0?'av':'re')}
   $('b-moins').disabled=!p;
   $('sous-page').textContent=ici.length?pluriel(ici.length,'comment'):'No comments';
-  $('nom-dossier').textContent=dossier.nom;$('compte').textContent=miennes().length;
+  $('nom-dossier').textContent=dossier.nom;compter();
   if(!sens){rendreNotes();majFile();barre()}
+}
+// Deux comptes : le chapter affiché, et toute la proposition.
+function compter(){
+  const l=miennes(),ici=l.filter(n=>n.page===dossier.page),duree=q=>q.flatMap(n=>[n,...ajouts(n)]).reduce((a,n)=>a+n.duree,0),dit=q=>q.length?`${pluriel(q.length,'comment')}, ${mmss(duree(q))}`:'no comments';
+  $('compte-ici').textContent=ici.length;$('compte').textContent=l.length;$('b-liste').setAttribute('aria-label',`Review. ${nomPage(dossier.page)}: ${pluriel(ici.length,'comment')}. Full proposal: ${pluriel(l.length,'comment')}.`);
+  $('somme-ici').textContent=`${nomPage(dossier.page)}: ${dit(ici)}`;$('somme-tout').textContent=`Full proposal: ${dit(l)}`;
 }
 async function page(p){
   p=Math.max(0,Math.min(999,p));if(p===dossier.page)return;
@@ -83,7 +89,7 @@ $('b-plus').onclick=()=>page(dossier.page+1);$('b-moins').onclick=()=>page(dossi
   z.addEventListener('pointerup',e=>{if(x0==null)return;const d=e.clientX-x0;x0=null;if(Math.abs(d)>44&&!e.target.closest('.fleche')){glisse=true;page(dossier.page+(d<0?1:-1))}});
   $('numero').onclick=()=>{if(glisse||prise)return;$('i-page').value=dossier.page||'';ouvrir('d-page');$('i-page').select()};
 }
-$('f-page').onsubmit=e=>{e.preventDefault();const v=parseInt($('i-page').value,10);if(v>0){page(v);$('d-page').close()}};
+$('f-page').onsubmit=e=>{e.preventDefault();const v=parseInt($('i-page').value,10);if(v>0){page(v);$('d-page').close();$('i-page').blur();garder(true)}};
 $('b-general').onclick=()=>{page(0);$('d-page').close()};
 
 /* ---------- Micro ---------- */
@@ -102,7 +108,7 @@ async function armer(){
   try{
     try{flux=await navigator.mediaDevices.getUserMedia({audio:voulu?{...reglages,deviceId:{exact:voulu}}:reglages})}
     catch(e){if(voulu&&/Overconstrained|NotFound/.test(e.name)){delete ls['altitude.micro'];flux=await navigator.mediaDevices.getUserMedia({audio:reglages})}else throw e}
-    await reprise;await modules;
+    await Promise.race([reprise,new Promise((_,ko)=>setTimeout(()=>ko(Object.assign(Error('son'),{name:'Geste'})),3000))]);await modules;
   }catch(e){flux?.getTracks().forEach(t=>t.stop());ctx.close();throw e}
   const src=ctx.createMediaStreamSource(flux),an=ctx.createAnalyser();
   an.fftSize=2048;an.smoothingTimeConstant=.5;an.minDecibels=-88;an.maxDecibels=-22;
@@ -129,7 +135,7 @@ async function desarmer(){
 }
 async function interruption(t){if(prise){await arreter();alerte(t+' What you said is saved.');setTimeout(()=>!prise&&alerte(),7000)}await desarmer()}
 function erreurMicro(e){
-  alerte(e.name==='NotAllowedError'?"Mic access is denied. Allow it in Safari settings, then reopen the app.":e.name==='NotFoundError'?'No mic found.':'The mic isn’t responding. Unplug it, plug it back in, then try again.');
+  alerte(e.name==='NotAllowedError'?"Mic access is denied. Allow it in Safari settings, then reopen the app.":e.name==='Geste'?'Tap the round button once. After that, the Vibe Key takes over.':e.name==='NotFoundError'?'No mic found.':'The mic isn’t responding. Unplug it, plug it back in, then try again.');
   setTimeout(()=>!prise&&alerte(),8000);
 }
 
@@ -139,7 +145,7 @@ async function demarrer(ici=null){
   if(prise||occupe)return;occupe=true;alerte();fermerSon();if(ici)remplace=null;
   let m;try{m=await armer()}catch(e){occupe=false;if(ici)toast("The mic isn’t responding or isn’t allowed");return erreurMicro(e)}
   const n={id:uid(),dossier:dossier.id,page:dossier.page,cree:Date.now(),duree:0,texte:'',etat:'prise',mime:''};
-  if(ici){const m=notes.find(m=>m.id===ici.id);Object.assign(n,{parent:m.id,page:m.page,dossier:m.dossier,de:ici.de,a:ici.a});document.activeElement?.blur()}
+  if(ici){const m=notes.find(m=>m.id===ici.id);Object.assign(n,{parent:m.id,page:m.page,dossier:m.dossier,de:ici.de,a:ici.a});lacher()}
   const compte={son:0,pcm:0};let suite=poser('notes',n),panne=false;
   const ecrire=(s,data)=>{const k=compte[s]++;suite=suite.then(()=>poser(s,{id:n.id,n:k,data})).catch(()=>{panne=true})};
   let mr=null;
@@ -220,6 +226,7 @@ const ouLire=()=>$('d-lire').open?cible:null;
 addEventListener('keydown',e=>{
   const k=combi(e),seul=!!MODS[e.key],champ=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.id!=='ecoute',tiroir=document.querySelector('dialog[open]');
   if(tiroir?.id==='d-prep'&&!champ){if(apprend||!/^(Escape|Tab|Enter|Space)$/.test(k))e.preventDefault();if(!seul&&!e.repeat)noter(k);return}
+  if(!tiroir&&!champ&&!seul&&!e.repeat)temoin(k);
   if(k===touche('rec')&&(!tiroir||tiroir.id==='d-lire')&&(prise||!champ||/\+|^F\d/.test(k))){e.preventDefault();if(!e.repeat)presser(e,k);else if(appui)appui.vu=performance.now();return}
   if(prise&&(k===touche('fin')||k==='Enter'&&e.target.tagName!=='BUTTON')){e.preventDefault();if(!e.repeat)arreter();return}
   if(tiroir||champ)return;
@@ -234,17 +241,31 @@ addEventListener('keyup',e=>{
   if(appui&&(e.code===appui.code||MODS[e.key])){e.preventDefault();relacher()}
 });
 addEventListener('blur',relacher);
-// Sur iPhone, une page ne reçoit les touches que si un champ est actif : celui-ci est invisible et n'ouvre pas le clavier.
-function garder(force){
-  if(!iPhone||ls['altitude.sansEcoute']||(!force&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)))return;
-  const x=$('ecoute'),o=document.querySelector('dialog[open]');if(o&&o.id!=='d-prep')return;
-  if(x.parentNode!==(o||document.body))(o||document.body).append(x);x.focus({preventScroll:true});
-  setTimeout(()=>{if(document.activeElement===x&&window.visualViewport&&innerHeight-visualViewport.height>120){ls['altitude.sansEcoute']=1;x.blur()}},700);
+// Sur iPhone, une page ne reçoit les touches que si un champ est actif, et activé PENDANT un toucher : une activation différée est ignorée.
+// Ce champ est invisible et n'ouvre pas le clavier.
+let franc=false;delete ls['altitude.sansEcoute'];
+function garder(geste){
+  const x=$('ecoute'),o=document.querySelector('dialog[open]'),actif=document.activeElement;
+  if(!iPhone||(actif!==x&&/INPUT|TEXTAREA|SELECT/.test(actif?.tagName))||(o&&!/^d-(prep|lire)$/.test(o.id)))return;
+  const maison=o||document.body;if(actif===x&&x.parentNode===maison&&(franc||!geste))return;
+  if(x.parentNode!==maison)maison.append(x);else x.blur();
+  x.focus({preventScroll:true});franc=!!geste;
 }
+const lacher=()=>{if(document.activeElement!==$('ecoute'))document.activeElement?.blur()};
+$('ecoute').onblur=()=>{franc=false};
 $('ecoute').oninput=()=>{$('ecoute').value=''};
-document.addEventListener('click',e=>{if(!e.target.closest('input,textarea,select,label'))setTimeout(garder,60)});
-document.addEventListener('touchend',e=>{if(!e.target.closest('input,textarea,select,label,button'))garder()}); // une zone vide ne produit pas de clic sur iPhone
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)garder()});
+const saisie=e=>e.target.closest?.('input:not(#ecoute),textarea,select,label');
+document.addEventListener('mousedown',e=>{if(iPhone&&!saisie(e))e.preventDefault()}); // toucher un bouton ne coupe pas l'écoute
+document.addEventListener('click',e=>{if(!saisie(e))garder(true)});
+document.addEventListener('touchend',e=>{if(!saisie(e)&&!e.target.closest?.('button'))garder(true)}); // une zone vide ne produit pas de clic sur iPhone
+document.addEventListener('visibilitychange',()=>{franc=false;if(!document.hidden)garder()});
+// Chaque touche reçue s'affiche un instant sous le bouton : on sait tout de suite si le Vibe Key est entendu.
+let effacer3;
+function temoin(k){
+  const m=$('micro-nom'),a=Object.keys(ACTIONS).find(a=>touche(a)===k);if(effacer3==null)m.dataset.avant=m.textContent;
+  clearTimeout(effacer3);m.textContent=`Vibe Key: ${joli(k)}${a?`, ${ACTIONS[a]}`:', no action'}`;
+  effacer3=setTimeout(()=>{effacer3=null;m.textContent=mic?'Mic: '+nomMicro(mic.piste.label):m.dataset.avant},2500);
+}
 
 /* ---------- Transcription ---------- */
 const modele=()=>ls['altitude.modele']||'precis';
@@ -347,7 +368,7 @@ async function audio(n){
   const s=await tous('son',plage(n.id));return s.length?new Blob(s.map(b=>b.data),{type:n.mime}):wav((await tous('pcm',plage(n.id))).map(b=>b.data))}
 const quand=(n,bref)=>[mmss(n.duree+ajouts(n).reduce((a,x)=>a+x.duree,0)),ajouts(n).length&&pluriel(ajouts(n).length,'addition'),bref&&'in short'].filter(Boolean).join(', ');
 function rendreNotes(){
-  if(tire)return;
+  compter();if(tire)return;
   const z=$('notes'),l=miennes();
   if(!l.length)return z.replaceChildren(el('p','vide',"Nothing yet. Press the round button and speak."));
   const g=new Map;l.forEach(n=>g.set(n.page,[...(g.get(n.page)||[]),n]));
@@ -413,7 +434,7 @@ const defile=$('defile'),monter=()=>defile.scrollTo({top:0,behavior:'smooth'});
 defile.addEventListener('scroll',()=>{
   const v=defile.scrollTop>defile.clientHeight*.45;r.montrer(defile.scrollTop<defile.clientHeight*.86);if(v===enListe)return;
   enListe=v;document.body.classList.toggle('en-liste',v);barre();
-  if(!v){document.activeElement?.blur();garder()} // les touches du Vibe Key reviennent à l'enregistrement
+  if(!v){lacher();garder()} // les touches du Vibe Key reviennent à l'enregistrement
 },{passive:true});
 $('b-liste').onclick=()=>{const g=document.querySelector(`.groupe[data-page="${dossier.page}"]`);(g?.previousElementSibling?g:$('liste')).scrollIntoView({behavior:'smooth',block:'start'})};
 $('b-haut').onclick=monter;
@@ -513,7 +534,7 @@ function choisir(d){dossier=d;ls['altitude.dossier']=d.id;d.page=0;remplace=cibl
 $('b-dossier').onclick=()=>{if(prise)return;ouvrir('d-dossiers');rendreDossiers()};
 $('f-dossier').onsubmit=async e=>{
   e.preventDefault();const v=$('i-dossier').value.trim();if(!v)return;
-  const d={id:uid(),nom:v,cree:Date.now(),page:0};await poser('dossiers',d);dossiers.push(d);$('i-dossier').value='';choisir(d);$('d-dossiers').close()};
+  const d={id:uid(),nom:v,cree:Date.now(),page:0};dossiers.push(d);$('i-dossier').value='';$('d-dossiers').close();$('i-dossier').blur();garder(true);await poser('dossiers',d);choisir(d)};
 
 /* ---------- Before takeoff ---------- */
 let charge=null,essai=false,choixModele=modele();
@@ -579,7 +600,7 @@ async function chargerModele(m){
   catch(e){console.error('chargement',e);charge=false}
   v?.release();await checks();if(charge===false)charge=null;await etat();traiter();
 }
-$('b-prep').onclick=()=>{if(prise)return;recue=null;ouvrir('d-prep');checks();garder(true)};
+$('b-prep').onclick=()=>{if(prise)return;recue=null;ouvrir('d-prep');checks();};
 $('d-prep').addEventListener('cancel',e=>{if(apprend)e.preventDefault()});
 $('d-prep').addEventListener('close',()=>{apprend=null});
 
@@ -587,7 +608,7 @@ $('d-prep').addEventListener('close',()=>{apprend=null});
 function ouvrir(id){const h=$(id).querySelector('h2');h.tabIndex=-1;h.autofocus=true;$(id).showModal()}
 document.querySelectorAll('dialog').forEach(d=>{
   d.querySelector('.fermer').onclick=()=>d.close();
-  d.addEventListener('close',()=>{document.activeElement?.blur();setTimeout(garder,60)}); // les touches du Vibe Key reviennent à l'enregistrement
+  d.addEventListener('close',()=>{lacher();garder()}); // les touches du Vibe Key reviennent à l'enregistrement
   d.addEventListener('click',e=>{if(e.target===d&&e.clientY<d.getBoundingClientRect().top)d.close()});
   let y=null;
   d.addEventListener('touchstart',e=>{const t=e.touches[0].clientY;y=d.scrollTop<=0&&t-d.getBoundingClientRect().top<70?t:null},{passive:true});
