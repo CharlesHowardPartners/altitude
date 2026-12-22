@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Altitude</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; style-src 'self'; img-src 'self' data:; media-src blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Altitude">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="icon" href="icone-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<canvas id="relief" aria-hidden="true"></canvas>
+
+<div id="defile">
+<main id="cockpit">
+  <header>
+    <button id="b-dossier" class="dossier" aria-haspopup="dialog"><span id="nom-dossier"></span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+    <button id="b-prep" class="etat" aria-haspopup="dialog"><i></i><span id="etat-txt">Préparation</span></button>
+  </header>
+
+  <section id="zone-page" aria-label="Page commentée">
+    <p class="mot" id="mot-page">Page</p>
+    <div class="ligne-page">
+      <button id="b-moins" class="fleche" aria-label="Page précédente"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg></button>
+      <button id="numero" aria-label="Choisir la page"><span id="num">1</span></button>
+      <button id="b-plus" class="fleche" aria-label="Page suivante"><svg viewBox="0 0 24 24"><path d="m9 4 8 8-8 8"/></svg></button>
+    </div>
+    <p id="sous-page"></p>
+  </section>
+
+  <p id="alerte" role="alert" hidden></p>
+
+  <section id="commandes">
+    <p id="chrono" aria-live="off">Appuie et parle</p>
+    <div class="rangee">
+      <button id="b-liste" class="rond"><b id="compte">0</b><span>Relire</span></button>
+      <button id="b-rec" aria-label="Enregistrer un commentaire" aria-pressed="false">
+        <svg id="ticks" viewBox="0 0 160 160" aria-hidden="true"></svg><i class="coeur"></i>
+      </button>
+      <button id="b-envoi" class="rond" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg><span>Envoyer</span></button>
+    </div>
+    <p id="micro-nom"></p>
+  </section>
+</main>
+
+<section id="liste" aria-label="Commentaires enregistrés">
+  <div class="tete"><div class="poignee"></div><h2>Commentaires</h2><button id="b-haut" aria-label="Revenir à l'enregistrement"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7"/></svg></button></div>
+  <div id="file" class="file" hidden></div><div id="notes"></div>
+</section>
+</div>
+<div id="ici" hidden><p id="t-ici"></p><button id="b-ici" class="plein" disabled>Dicter ici</button></div>
+
+<dialog id="d-dossiers"><div class="poignee"></div><div class="tete"><h2>Propositions</h2><button class="fermer" aria-label="Fermer"></button></div>
+  <div id="liste-dossiers"></div>
+  <form id="f-dossier"><input id="i-dossier" placeholder="Nom de la proposition" aria-label="Nom de la nouvelle proposition" autocomplete="off" enterkeyhint="done"><button class="plein">Ajouter</button></form>
+</dialog>
+
+<dialog id="d-page"><div class="poignee"></div><div class="tete"><h2>Quelle page ?</h2><button class="fermer" aria-label="Fermer"></button></div>
+  <form id="f-page"><input id="i-page" inputmode="numeric" pattern="[0-9]*" maxlength="3" aria-label="Numéro de page" autocomplete="off" enterkeyhint="go"><button class="plein">Aller à cette page</button></form>
+  <button id="b-general" class="creux">Commentaire général, sans page</button>
+</dialog>
+
+<dialog id="d-envoi"><div class="poignee"></div><div class="tete"><h2>Envoyer</h2><button class="fermer" aria-label="Fermer"></button></div>
+  <fieldset id="choix-quoi"><legend>Contenu</legend>
+    <label><input type="radio" name="quoi" value="tout" checked><span>Texte et audio</span></label>
+    <label><input type="radio" name="quoi" value="texte"><span>Texte</span></label>
+    <label><input type="radio" name="quoi" value="audio"><span>Audio</span></label>
+  </fieldset>
+  <div id="bilan"></div>
+  <button id="b-tout" class="plein grand" disabled>Préparation…</button>
+  <p class="suite">Tu choisis ensuite le contact ou l'application : Mail, WhatsApp, Teams, OneDrive, AirDrop…</p>
+</dialog>
+
+<dialog id="d-prep" class="haut"><div class="poignee"></div><div class="tete"><h2>Avant le décollage</h2><button class="fermer" aria-label="Fermer"></button></div>
+  <ol id="checks"></ol>
+  <p class="pied"><img src="picto.svg" alt="Howard Partners" width="34" height="34"><span>Tes enregistrements restent sur ce téléphone jusqu'à ce que tu les envoies.</span></p>
+</dialog>
+
+<div id="toast" popover="manual" role="status"></div>
+<audio id="lecteur" preload="none"></audio>
+<script type="module" src="app.js"></script>
+</body>
+</html>
