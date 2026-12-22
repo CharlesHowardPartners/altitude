@@ -204,7 +204,11 @@ let perso=JSON.parse(ls['altitude.commandes']||'{}'),apprend=null,appui=null,rec
 const touche=a=>perso[a]||(Object.values(perso).includes(ORIGINE[a])?null:ORIGINE[a]),maintien=()=>ls['altitude.bouton']!=='appui';
 const MODS={Control:1,Shift:1,Alt:1,AltGraph:1,Meta:1};
 // Une combinaison entière, « Ctrl+KeyD », et non sa première touche.
-const combi=(e,seul)=>[(e.ctrlKey||seul&&e.key==='Control')&&'Ctrl',(e.shiftKey||seul&&e.key==='Shift')&&'Shift',(e.altKey||seul&&/^Alt/.test(e.key))&&'Alt',(e.metaKey||seul&&e.key==='Meta')&&'Cmd',!MODS[e.key]&&(e.code&&e.code!=='Unidentified'?e.code:`${e.key}/${e.keyCode}`)].filter(Boolean).join('+');
+const MOLETTE={']':'BracketRight','}':'BracketRight','[':'BracketLeft','{':'BracketLeft'},SENS={BracketRight:'suivante',BracketLeft:'precedente'};
+const codeDe=e=>e.code&&e.code!=='Unidentified'?e.code:e.ctrlKey&&(MOLETTE[e.key]||{221:'BracketRight',219:'BracketLeft'}[e.keyCode])||'';
+// Vrai si la touche demande ce changement de chapter ; sans réglage personnel, Ctrl + crochet suffit, avec ou sans Shift.
+const va=(e,k,a)=>k===touche(a)||!perso[a]&&touche(a)===ORIGINE[a]&&e.ctrlKey&&SENS[codeDe(e)]===a;
+const combi=(e,seul)=>[(e.ctrlKey||seul&&e.key==='Control')&&'Ctrl',(e.shiftKey||seul&&e.key==='Shift')&&'Shift',(e.altKey||seul&&/^Alt/.test(e.key))&&'Alt',(e.metaKey||seul&&e.key==='Meta')&&'Cmd',!MODS[e.key]&&(codeDe(e)||`${e.key}/${e.keyCode}`)].filter(Boolean).join('+');
 const joli=k=>k.replace(/Key|Digit/g,'').replace('NumpadEnter','Keypad Enter').replace('Escape','Esc').replace('BracketLeft','[').replace('BracketRight',']').replace(/\+/g,' + ');
 function noter(k){
   clearTimeout(sourd);recue=k;ls['altitude.vibe']=1;
@@ -215,13 +219,14 @@ function noter(k){
 async function presser(e,k){
   const t=performance.now();if(appui&&t-appui.vu<600){appui.vu=t;return} // répétition automatique
   if(!maintien()){appui={k,code:e.code,vu:t,simple:true};return prise?.pause?reprendre():prise?arreter():demarrer(ouLire())}
-  if(appui&&prise&&!prise.pause){appui=null;return pauser()} // le relâchement n'est jamais arrivé
-  const a=appui={k,code:e.code,vu:t};
+  if(prise&&!prise.pause&&!prise.fin){appui={k,code:e.code,vu:t,simple:true};return pauser()} // lancé par un appui bref, ou relâchement jamais arrivé
+  const a=appui={k,code:e.code,vu:t,quand:e.timeStamp};
   if(prise)return reprendre();
   if(enListe&&!$('d-lire').open)monter();
-  await demarrer(ouLire());if(appui!==a)pauser();
+  await demarrer(ouLire());if(appui!==a&&!a.bref)pauser();
 }
-const relacher=()=>{if(!appui)return;const s=appui.simple;appui=null;if(!s)pauser()};
+// Relâché avant 0,4 s : appui bref, ça continue d'enregistrer. Au-delà : le bouton était maintenu, donc pause.
+const BREF=400,relacher=e=>{const a=appui;if(!a)return;appui=null;if(a.simple)return;if(e?.type==='keyup'&&e.timeStamp-a.quand<BREF)a.bref=true;else pauser()};
 const ouLire=()=>$('d-lire').open?cible:null;
 addEventListener('keydown',e=>{
   const k=combi(e),seul=!!MODS[e.key],champ=/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.id!=='ecoute',tiroir=document.querySelector('dialog[open]');
@@ -230,15 +235,24 @@ addEventListener('keydown',e=>{
   if(k===touche('rec')&&(!tiroir||tiroir.id==='d-lire')&&(prise||!champ||/\+|^F\d/.test(k))){e.preventDefault();if(!e.repeat)presser(e,k);else if(appui)appui.vu=performance.now();return}
   if(prise&&(k===touche('fin')||k==='Enter'&&e.target.tagName!=='BUTTON')){e.preventDefault();if(!e.repeat)arreter();return}
   if(tiroir||champ)return;
-  if(k===touche('suivante')||k==='ArrowRight'){e.preventDefault();return page(dossier.page+1)}
-  if(k===touche('precedente')||k==='ArrowLeft'){e.preventDefault();return page(dossier.page-1)}
+  if(va(e,k,'suivante')||k==='ArrowRight'){e.preventDefault();return page(dossier.page+1)}
+  if(va(e,k,'precedente')||k==='ArrowLeft'){e.preventDefault();return page(dossier.page-1)}
   if(k===touche('fin'))return e.preventDefault();
   if(!perso.rec&&/^(Space|MediaPlayPause|F\d+)$/.test(k)&&!(e.target.tagName==='BUTTON'&&e.target.id!=='b-rec')){e.preventDefault();if(!e.repeat)presser(e,k);else if(appui)appui.vu=performance.now()}
 });
+const nomTouche=e=>e.code||e.key,enfoncees=new Set();
+addEventListener('keydown',e=>{enfoncees.add(nomTouche(e))},true);
+addEventListener('blur',()=>enfoncees.clear());
+// Certaines combinaisons n'arrivent sur iPhone qu'au relâchement : on les prend quand même.
+addEventListener('keyup',e=>{
+  if(enfoncees.delete(nomTouche(e))||MODS[e.key]||document.querySelector('dialog[open]')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)&&e.target.id!=='ecoute')return;
+  const k=combi(e);temoin(k);if(va(e,k,'suivante'))page(dossier.page+1);else if(va(e,k,'precedente'))page(dossier.page-1);
+},true);
+addEventListener('wheel',e=>{if(iPhone&&!document.querySelector('dialog[open]'))temoin(`Wheel ${e.deltaY>0?'down':'up'}`)},{passive:true});
 addEventListener('keyup',e=>{
   if($('d-prep').open&&MODS[e.key]&&!appui){ // un bouton réglé sur une touche seule, comme Alt
     if(apprend&&!recue)noter(combi(e,true));return}
-  if(appui&&(e.code===appui.code||MODS[e.key])){e.preventDefault();relacher()}
+  if(appui&&(e.code===appui.code||MODS[e.key])){e.preventDefault();relacher(e)}
 });
 addEventListener('blur',relacher);
 // Sur iPhone, une page ne reçoit les touches que si un champ est actif, et activé PENDANT un toucher : une activation différée est ignorée.
@@ -260,9 +274,10 @@ document.addEventListener('click',e=>{if(!saisie(e))garder(true)});
 document.addEventListener('touchend',e=>{if(!saisie(e)&&!e.target.closest?.('button'))garder(true)}); // une zone vide ne produit pas de clic sur iPhone
 document.addEventListener('visibilitychange',()=>{franc=false;if(!document.hidden)garder()});
 // Chaque touche reçue s'affiche un instant sous le bouton : on sait tout de suite si le Vibe Key est entendu.
-let effacer3;
+let effacer3;const recues=[];
 function temoin(k){
-  const m=$('micro-nom'),a=Object.keys(ACTIONS).find(a=>touche(a)===k);if(effacer3==null)m.dataset.avant=m.textContent;
+  recues.push(joli(k));if(recues.length>8)recues.shift();
+  const m=$('micro-nom'),a=Object.keys(ACTIONS).find(a=>touche(a)===k)||!perso.suivante&&/^Ctrl.*BracketRight$/.test(k)&&'suivante'||!perso.precedente&&/^Ctrl.*BracketLeft$/.test(k)&&'precedente';if(effacer3==null)m.dataset.avant=m.textContent;
   clearTimeout(effacer3);m.textContent=`Vibe Key: ${joli(k)}${a?`, ${ACTIONS[a]}`:', no action'}`;
   effacer3=setTimeout(()=>{effacer3=null;m.textContent=mic?'Mic: '+nomMicro(mic.piste.label):m.dataset.avant},2500);
 }
@@ -575,8 +590,9 @@ async function checks(){
     apprend?(sourd===0?"The phone didn’t receive anything. Check that the receiver is plugged in, then press again.":`Press the button for “${ACTIONS[apprend]}”.`)
     :recue?`Received: ${joli(recue)}. ${nomA(recue)?`That’s “${ACTIONS[nomA(recue)]}”.`:"No action assigned. Choose one below, then press again."}`
     :"They’re already set up. Press the mic button to check: its name will show here.",
-    choix('Mic button',maintien()?'maintien':'appui',[['maintien','Hold'],['appui','Tap']],v=>{ls['altitude.bouton']=v}),
-    el('p','',maintien()?'Hold to record, release to pause. “Finish” or moving to another chapter ends the comment.':'Tap to start, tap again to finish.'),
+    choix('Mic button',maintien()?'maintien':'appui',[['maintien','Hold or tap'],['appui','Tap only']],v=>{ls['altitude.bouton']=v}),
+    el('p','',maintien()?'Hold to record, release to pause. Or tap quickly: it keeps recording until you tap again to pause. “Finish” or moving to another chapter ends the comment.':'Tap to start, tap again to finish.'),
+    el('p','',recues.length?`Received on the main screen: ${recues.join(', ')}.`:'Nothing received on the main screen yet.'),
     ...Object.keys(ACTIONS).map(k=>bt(ACTIONS[k]+(perso[k]?' ✓':''),ev=>{ev.currentTarget.blur();apprend=k;recue=null;clearTimeout(sourd);sourd=setTimeout(()=>{if(apprend===k){sourd=0;checks()}},7000);garder(true);checks()})),
     Object.keys(perso).length&&bt("Reset to default",()=>{perso={};delete ls['altitude.commandes'];recue=null;checks()})));
   if(e.place?.quota){const libre=e.place.quota-e.place.usage;L.push(li(libre>3e8,'Available space',`About ${Math.floor(libre/4.4e6/60).toLocaleString('en-US')} hours of dictation.`))}
